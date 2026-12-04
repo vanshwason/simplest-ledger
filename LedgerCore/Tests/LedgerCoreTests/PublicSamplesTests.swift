@@ -36,6 +36,7 @@ final class PublicSamplesTests: XCTestCase {
     static let notTransactions = [
         "482913 is the OTP for transaction of INR 2,499.00 on your HDFC Bank Card ending 4821 at FLIPKART. Valid for 5 mins. Do not share OTP with anyone.",
         "Do not share OTP 482910 for Rs 1,500 txn at FLIPKART",
+        "977666 is One-Time Password for INR 2195.00 transaction towards AMAZON using ICICI Bank Credit Card XX5003. OTPs are SECRET. DO NOT disclose",
         "Your UPI transaction of Rs 300.00 to blinkit@ybl has failed. Amount if debited will be refunded within 48 hrs.",
         "Congratulations! You are eligible for a pre-approved Personal Loan of Rs 5,00,000 at 10.5% p.a. Apply now: hdfc.bank.in/xyz T&C",
         "Your ICICI Bank Credit Card XX7731 statement: Total Amt Due Rs 32,450.00, Min Amt Due Rs 1,623.00, Due Date 02-Dec-26.",

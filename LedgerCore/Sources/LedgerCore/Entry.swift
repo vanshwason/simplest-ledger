@@ -44,6 +44,8 @@ public struct Entry: Codable, Identifiable, Equatable, Sendable {
     public var trip: String?
     /// Where it came from when not typed: "sms" for the bank SMS automation.
     public var source: String?
+    /// Total refunded on a purchase so far; `amount` is what's left. Optional so older ledgers load.
+    public var refunded: Decimal?
 
     public var needsInput: Bool { !question.isEmpty }
 

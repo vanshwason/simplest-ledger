@@ -186,7 +186,9 @@ struct EditView: View {
     @State private var entry: Entry
     @State private var amountText: String
     @State private var newPerson = ""
+    @State private var reply = ""
     @FocusState private var amountFocused: Bool
+    @FocusState private var replyFocused: Bool
 
     init(entry: Entry) {
         _entry = State(initialValue: entry)
@@ -212,7 +214,11 @@ struct EditView: View {
                         Label { Text(question).font(.headline) } icon: {
                             Image(systemName: "questionmark.circle.fill").foregroundStyle(.orange)
                         }
-                    } footer: { Text("Tap an answer below.") }
+                        // Answer in words ("uber to office", "lent to Rahul") and get back to what you were doing.
+                        TextField("Type here", text: $reply)
+                            .font(.title3).focused($replyFocused).submitLabel(.done).onSubmit(save)
+                            .padding(10).background(accent.opacity(0.12), in: .rect(cornerRadius: 10))
+                    } footer: { Text("Type the answer and Save, or tap one below.") }
                     .transition(.opacity)
                 }
                 if entry.question == Refund.question {
@@ -256,20 +262,31 @@ struct EditView: View {
                 }
             }
             .animation(.snappy, value: question)
-            .onAppear { if question == "How much was it?" { amountFocused = true } }
+            .onAppear {
+                if question == "How much was it?" { amountFocused = true } else if !question.isEmpty { replyFocused = true }
+            }
+            .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Done") { amountFocused = false; replyFocused = false }
+                }
+            }
             .navigationTitle("Entry")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button("Save", action: save).bold() }
+                ToolbarItem(placement: .confirmationAction) { Button("Save", action: save).bold().tint(accent) }
             }
         }
     }
 
     private func save() {
         var e = draft
-        e.question = e.missingInfo(checkCategory: false) // a deliberate "Other" is fine once you've saved
+        let typed = reply.trimmingCharacters(in: .whitespacesAndNewlines)
+        // A deliberate "Other" is fine once you've saved; a refund keeps its question so a typed shop can match it.
+        if typed.isEmpty || e.question != Refund.question { e.question = e.missingInfo(checkCategory: false) }
         withAnimation(.snappy) { store.update(e) }
+        if !typed.isEmpty { Task { await store.answer(e.id, with: typed) } }
         dismiss()
     }
 }

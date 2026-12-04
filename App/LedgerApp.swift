@@ -537,6 +537,9 @@ struct EntryRow: View {
                 .filter { !$0.isEmpty }.joined(separator: " · "))
                 .font(.caption).foregroundStyle(.secondary)
             Text(entry.displayText).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            if let back = entry.refunded, back > 0 {
+                Text("↩︎ \(money(back)) refunded of \(money(back + (entry.amount ?? 0)))").font(.caption).foregroundStyle(.secondary)
+            }
             if entry.needsInput {
                 Label { Text(entry.question) } icon: {
                     Image(systemName: "questionmark.circle.fill").foregroundStyle(.orange)

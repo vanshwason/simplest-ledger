@@ -331,6 +331,21 @@ final class LedgerCoreTests: XCTestCase {
 
         let reversal = parse("Rs 799.00 reversed to your Axis Bank A/c XX3301 on 12-11-26 for failed UPI txn Ref 631277665544")
         XCTAssertEqual(Refund.match(for: reversal, in: ledger)?.id, swiggy.id) // by UPI reference
+
+        let uber = bought("AMEX: A transaction of INR 242.77 was made on your Card ending 1007 at UBER on 28-11-2026. Call 18004190691 if this was not made by you.", daysAgo: 0)
+        let ride = bought("AMEX: A transaction of INR 70.42 was made on your Card ending 1007 at UBER on 28-11-2026.", daysAgo: 0)
+        let amexBack = parse("AMEX: A transaction of INR 242.77 at UBERB1219999999999 on 28-11-2026 has been reversed on your Card ending 1007.")
+        XCTAssertTrue(Refund.isRefund(amexBack))
+        XCTAssertEqual(Refund.match(for: amexBack, in: [uber, ride])?.id, uber.id)
+
+        // Partial refund, two Amazon orders on different cards: the card decides, and refunds add up.
+        let onIcici = bought("INR 2,195.00 spent using ICICI Bank Card XX5003 on 27-Nov-26 on AMAZON PAY IN E.", daysAgo: 2)
+        let onHdfc = bought("Rs 3,000.00 spent on HDFC Bank Card ending 4821 at AMAZON", daysAgo: 1)
+        let part = parse("Refund of INR 500.00 from AMAZON credited to your ICICI Bank Card XX5003")
+        XCTAssertEqual(Refund.card(part.raw), "5003")
+        XCTAssertEqual(Refund.match(for: part, in: [onIcici, onHdfc])?.id, onIcici.id)
+        let once = Refund.apply(part, to: onIcici), twice = Refund.apply(part, to: once)
+        XCTAssertEqual(twice.amount, 1195); XCTAssertEqual(twice.refunded, 1000)
         XCTAssertEqual(Refund.apply(reversal, to: swiggy).amount, 0)
 
         let vague = parse("Refund of Rs 1,299 credited to your A/c XX7731")

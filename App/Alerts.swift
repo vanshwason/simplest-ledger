@@ -40,7 +40,8 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: entry.id.uuidString, content: content, trigger: nil))
     }
 
-    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+    // On the main actor: iOS's completion handler touches UIKit and aborts if called from a background thread.
+    @MainActor func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         guard let id = (response.notification.request.content.userInfo["id"] as? String).flatMap(UUID.init) else { return }
         let action = response.actionIdentifier
         if let text = (response as? UNTextInputNotificationResponse)?.userText {

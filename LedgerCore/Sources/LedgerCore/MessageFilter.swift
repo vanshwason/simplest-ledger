@@ -4,7 +4,7 @@ import Foundation
 /// offers, statements, payment requests, card-bill receipts (counting those would double-count your spends).
 public enum MessageFilter {
     // "OTP is 1234", "Your Apple Account Code is: 190600", "482913 is your OTP"
-    static let otp = try! Regex(#"(?:otp|code|passcode)\b[\s:]*(?:is|for)?[\s:]*\d{4,8}|\d{4,8}\s+is\s+(?:the|your)\s+(?:otp|code)"#).ignoresCase()
+    static let otp = try! Regex(#"(?:otp|code|passcode)\b[\s:]*(?:is|for)?[\s:]*\d{4,8}|\d{4,8}\s+is\s+(?:the|your)\s+(?:otp|code)|one[- ]?time\s+pass(?:word|code)"#).ignoresCase()
 
     static let moneyVerbs: Set<String> = ["debited", "credited", "spent", "paid", "sent", "received", "withdrawn", "deducted",
                                           "debit", "credit", "dr", "cr", "refund", "reversed", "txn", "transaction", "purchase",

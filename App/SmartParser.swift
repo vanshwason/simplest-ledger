@@ -33,7 +33,8 @@ enum SmartParser {
         if SystemLanguageModel.default.isAvailable, let ai = try? await ask(text) {
             // An amount in another currency stays empty for you to fill in; the model would copy it as is.
             if entry.amount == nil, ai.amount > 0, !text.lowercased().contains(RuleParser.foreignRegex) { entry.amount = Decimal(string: String(ai.amount)) }
-            entry.kind = Kind(rawValue: ai.kind) ?? entry.kind
+            // A refund or reversal the rules caught stays money in; the model reads "transaction of INR…" as spent.
+            if !Refund.isRefund(entry) { entry.kind = Kind(rawValue: ai.kind) ?? entry.kind }
             if ai.category != "Other" || entry.category == "Other" { entry.category = ai.category }
             if entry.method.isEmpty, ai.method != "Unknown" { entry.method = ai.method }
             if !ai.person.isEmpty, entry.kind.needsPerson { entry.person = ai.person } // "to VPA test@ybl" isn't a person

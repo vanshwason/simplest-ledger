@@ -35,16 +35,30 @@ public enum Refund {
     public static func match(for refund: Entry, in entries: [Entry]) -> Entry? {
         let all = candidates(for: refund, in: entries), mine = marks(refund.raw)
         let named = all.filter { !mine.isDisjoint(with: marks($0.raw + " " + $0.note)) }
-        let pool = named.isEmpty ? all : named
+        var pool = named.isEmpty ? all : named
         if named.count == 1 { return named[0] }
+        // Several from the same shop: the same card or account narrows it, then the same amount.
+        if let card = card(refund.raw) {
+            let onCard = pool.filter { self.card($0.raw) == card }
+            if onCard.count == 1 { return onCard[0] }
+            if !onCard.isEmpty { pool = onCard }
+        }
         let same = pool.filter { $0.amount == refund.amount }
         return same.count == 1 ? same[0] : nil
+    }
+
+    /// Last 4 digits of the card or account: "XX5003", "**1234", "ending 1007", "ending in 1007".
+    static let cardRegex = try! Regex(#"(?:[x*]+|ending(?:\s+in)?\s*)(\d{4})\b"#).ignoresCase()
+    static func card(_ text: String) -> String? {
+        guard let m = text.firstMatch(of: cardRegex), let d = m.output[1].substring else { return nil }
+        return String(d)
     }
 
     /// The purchase with the refund taken off and the refund message kept under it.
     public static func apply(_ refund: Entry, to purchase: Entry) -> Entry {
         var p = purchase
         p.amount = max(0, (p.amount ?? 0) - (refund.amount ?? 0))
+        p.refunded = (p.refunded ?? 0) + (refund.amount ?? 0)
         p.raw += "\n\nRefund: " + refund.raw
         return p
     }
