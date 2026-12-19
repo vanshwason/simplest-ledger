@@ -53,8 +53,13 @@ public enum Suggest {
     }
 
     /// "splt" → "split", "delte" → "delete". Money words ("rent", "food") are never treated as typos.
+    /// Everyday words one letter away from a command: "sent"/"lent", "tip"/"trip", "went"/"lent", "rent"/"lent".
+    static let notTypos: Set<String> = ["sent", "tip", "tips", "went", "rent", "bent", "spent", "got", "get", "gift", "lunch",
+                                        "best", "test", "trap", "drip", "spilt", "split", "delete", "deleted", "going", "doing",
+                                        "lend", "land", "bill", "dept", "debt", "cent", "tent", "dent", "remote", "removed"]
+
     static func typo(_ word: String) -> String? {
-        guard word.count >= 3, word.first?.isLetter == true, !commands.contains(word),
+        guard word.count >= 3, word.first?.isLetter == true, !commands.contains(word), !notTypos.contains(word),
               !RuleParser.categories.contains(where: { $0.words.contains { word.hasPrefix($0) } }) else { return nil }
         return commands.filter { $0.count >= 4 }.first { distance(word, $0) <= ($0.count >= 6 ? 2 : 1) }
     }

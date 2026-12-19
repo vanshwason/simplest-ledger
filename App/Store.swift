@@ -20,21 +20,53 @@ final class Store {
     var currency = UserDefaults.standard.string(forKey: "currency")
         ?? (FileManager.default.fileExists(atPath: URL.documentsDirectory.appending(path: "ledger.json").path) ? "INR" : nil)
         ?? Locale.current.currency?.identifier ?? "INR" {
-        didSet { UserDefaults.standard.set(currency, forKey: "currency"); Currency.current = Currency(code: currency) }
+        didSet {
+            guard currency != oldValue else { return }
+            // Amounts aren't converted: what was saved in the old currency keeps it, so ₹500 never turns into $500.
+            for i in entries.indices where entries[i].currency == nil { entries[i].currency = oldValue }
+            UserDefaults.standard.set(currency, forKey: "currency"); Currency.current = Currency(code: currency)
+            save()
+        }
     }
 
     init() {
         UserDefaults.standard.set(currency, forKey: "currency")
         Currency.current = Currency(code: currency)
-        guard let data = try? Data(contentsOf: file) else { return }
+        guard let data = try? Data(contentsOf: file) else {
+            // No ledger but a backup folder from before: the file was lost (deleted in Files, a new install). Don't let the
+            // first new entry replace that backup with a nearly empty one; restore from the menu instead.
+            if UserDefaults.standard.data(forKey: bookmarkKey) != nil, FileManager.default.fileExists(atPath: file.path) == false {
+                protectBackup = true
+            }
+            refreshCaches()
+            return
+        }
         do {
             entries = try JSONDecoder().decode([Entry].self, from: data)
         } catch {
-            // Keep the unreadable file so the next save can't wipe it.
+            // Keep the unreadable file so the next save can't wipe it, and keep the backup as it is.
             let copy = URL.documentsDirectory.appending(path: "ledger-unreadable-\(Int(Date().timeIntervalSince1970)).json")
             try? FileManager.default.copyItem(at: file, to: copy)
-            self.error = "Saved data could not be read. A copy was kept as \(copy.lastPathComponent)."
+            protectBackup = true
+            self.error = "Saved data could not be read. A copy was kept as \(copy.lastPathComponent). Your backup won't be replaced until you restore it (… → Choose backup folder → Import It)."
         }
+        refreshCaches()
+    }
+
+    /// Set when the ledger couldn't be loaded: backups then go to a new dated file instead of replacing the old one.
+    private var protectBackup = false
+
+    /// Worked out once per change instead of on every keystroke.
+    private(set) var people: [String] = []
+    private(set) var needsInputCount = 0
+    /// Bumped on every change, so views can cache work that depends on the entries.
+    private(set) var version = 0
+
+    private func refreshCaches() {
+        var seen = Set<String>()
+        people = entries.map(\.person).filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
+        needsInputCount = entries.lazy.filter(\.needsInput).count
+        version += 1
     }
 
     /// While a trip is on, every new entry is tagged with it.
@@ -42,15 +74,10 @@ final class Store {
         didSet { UserDefaults.standard.set(activeTrip, forKey: "activeTrip") }
     }
 
-    /// People you've dealt with, most recent first, for one-tap picking.
-    var people: [String] {
-        var seen = Set<String>()
-        return entries.sorted { $0.date > $1.date }.map(\.person).filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
-    }
-
     func add(_ entry: Entry) {
         var entry = entry
         if entry.trip == nil { entry.trip = activeTrip }
+        if entry.currency == nil { entry.currency = currency }
         entries.append(entry); save()
     }
 
@@ -62,50 +89,92 @@ final class Store {
         didSet { UserDefaults.standard.set(lastMessageAt, forKey: "lastMessageAt") }
     }
 
-    /// From the Shortcuts automation (a bank SMS, a shared WhatsApp message). The same text twice within a
-    /// day is skipped, since automations can fire more than once for one message.
+    /// Texts being read right now, so a message delivered twice at once is added once.
+    private var reading = Set<String>()
+
+    /// Why the last message wasn't added, for the Shortcut's reply.
+    private(set) var lastSkip: String?
+
+    /// From the Shortcuts automation (a bank SMS, a shared WhatsApp message). The same text again within 10 minutes is
+    /// skipped, since automations can fire more than once for one message; a genuine second one later is kept.
     func addFromMessage(_ text: String, sender: String? = nil) async -> Entry? {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty, MessageFilter.ignoreReason(clean, sender: sender) == nil, // OTPs, failed payments, ads…
-              !entries.contains(where: { ($0.raw == clean && Date().timeIntervalSince($0.date) < 86_400)
-                                         || $0.raw.hasSuffix("Refund: " + clean) }) else { return nil }
+        lastMessageAt = Date() // the automation works, whatever the message turns out to be
+        lastSkip = nil
+        guard !clean.isEmpty else { lastSkip = "empty"; return nil }
+        if let reason = MessageFilter.ignoreReason(clean, sender: sender) { lastSkip = reason; return nil } // OTPs, failed payments, ads…
+        // A flood of texts (a prank, an SMS bomber) stops at 60 an hour instead of filling the ledger.
+        let hourAgo = Date().addingTimeInterval(-3600)
+        guard entries.lazy.filter({ $0.source == "sms" && $0.date > hourAgo }).count < 60 else {
+            lastSkip = "one of too many messages this hour"; return nil
+        }
+        func isRepeat() -> Bool {
+            reading.contains(clean) || entries.contains { $0.raw == clean && Date().timeIntervalSince($0.date) < 600 }
+        }
+        guard !isRepeat() else { lastSkip = "already added"; return nil }
+        reading.insert(clean)
+        defer { reading.remove(clean) }
         var entry = await SmartParser.parse(clean)
         entry.source = "sms"
-        lastMessageAt = Date()
         // A shop you've categorized before keeps that category.
         if let category = Shop.lastCategory(for: entry, in: entries) {
             entry.category = category
             entry.question = entry.missingInfo()
         }
-        if Refund.isRefund(entry) {
-            if let purchase = Refund.match(for: entry, in: entries) { applyRefund(entry, to: purchase); return nil }
-            if !Refund.candidates(for: entry, in: entries).isEmpty { entry.question = Refund.question }
-        }
+        if Refund.isRefund(entry), !prepareRefund(&entry) { lastSkip = "a refund that was already taken off its purchase"; return nil }
+        // Anyone can text you; a message from a phone number or email isn't added silently.
+        if !MessageFilter.isBankSender(sender), entry.question.isEmpty { entry.question = MessageFilter.unknownSenderQuestion }
         add(entry)
         return entry
     }
 
-    /// A reply typed on a "needs input" notification: the shop for a refund, or what the money was for.
-    func answer(_ id: UUID, with reply: String) async {
-        let reply = reply.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !reply.isEmpty, let entry = entries.first(where: { $0.id == id }) else { return }
-        if entry.question == Refund.question {
-            let words = reply.lowercased().split(separator: " ").map(String.init)
-            if let p = Refund.candidates(for: entry, in: entries).first(where: { c in
-                words.contains { $0.count >= 3 && (c.raw + " " + c.note + " " + c.category).lowercased().contains($0) } }) {
-                applyRefund(entry, to: p)
-            }
-            return
-        }
-        update(entry.answered(reply, info: await SmartParser.parse(reply)))
+    /// A refund never changes a purchase by itself: it waits in Needs input with its likely purchase suggested,
+    /// and you tap Apply. Returns false when it's a repeat of a refund already taken off (merchant notice, then the bank's).
+    func prepareRefund(_ entry: inout Entry) -> Bool {
+        if Refund.repeatOf(entry, in: entries) != nil { return false }
+        let candidates = Refund.candidates(for: entry, in: entries)
+        guard !candidates.isEmpty else { return true } // nothing to take it off: plain money in
+        entry.question = Refund.question
+        entry.refundFor = Refund.match(for: entry, in: entries)?.id
+        return true
     }
 
-    /// A category button on a "needs input" notification.
-    func setCategory(_ id: UUID, to category: String) {
+    static let notExpenseQuestion = "You said this isn't an expense. Delete it, or change its Type."
+    /// Questions that flag an entry rather than ask for missing info: Save clears them.
+    static let flags: Set<String> = [MessageFilter.unknownSenderQuestion, notExpenseQuestion]
+
+    /// "Not an expense" on a notification: kept in Needs input to fix or delete in the app (with Undo there),
+    /// rather than deleted from a lock-screen button.
+    func flagNotExpense(_ id: UUID) {
         guard var e = entries.first(where: { $0.id == id }) else { return }
-        e.category = category
-        if e.question != Refund.question { e.question = e.missingInfo() }
-        update(e)
+        e.question = Self.notExpenseQuestion
+        if let i = entries.firstIndex(where: { $0.id == id }) { entries[i] = e }
+        save()
+    }
+
+    /// The purchase a refund is likely for.
+    func suggestedPurchase(for refund: Entry) -> Entry? {
+        refund.refundFor.flatMap { id in entries.first { $0.id == id } }
+    }
+
+    /// A reply typed on a "needs input" notification or in the entry: the shop for a refund, or what the money was for.
+    /// Returns what happened, for a refund reply that matched nothing.
+    @discardableResult
+    func answer(_ id: UUID, with reply: String) async -> String? {
+        let reply = reply.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !reply.isEmpty, let entry = entries.first(where: { $0.id == id }) else { return nil }
+        if entry.question == Refund.question {
+            guard let p = Refund.pick(reply, among: Refund.candidates(for: entry, in: entries)) else {
+                return "No single purchase matches “\(reply)”. Tap one in the list."
+            }
+            applyRefund(entry, to: p)
+            return nil
+        }
+        let info = await SmartParser.parse(reply)
+        // Re-read after the wait: a tap or an SMS may have changed the entry meanwhile.
+        guard let current = entries.first(where: { $0.id == id }) else { return nil }
+        update(current.answered(reply, info: info))
+        return nil
     }
 
     /// Your most used spending categories lately, for the notification buttons.
@@ -120,18 +189,59 @@ final class Store {
     }
 
     /// Takes a refund off its purchase, keeps the message under it, and drops the separate refund entry.
+    /// On a split bill, friends' shares come down by their part too.
     func applyRefund(_ refund: Entry, to purchase: Entry) {
         entries.removeAll { $0.id == refund.id }
+        Alerts.clear([refund.id])
         guard let i = entries.firstIndex(where: { $0.id == purchase.id }) else { save(); return }
-        entries[i] = Refund.apply(refund, to: entries[i]); save()
+        let before = entries[i]
+        entries[i] = Refund.apply(refund, to: before)
+        if let total = before.splitTotal {
+            let owed = entries.filter { $0.splitOf == before.id }
+            for e in Refund.spread(refund, over: owed, total: total) {
+                if let j = entries.firstIndex(where: { $0.id == e.id }) { entries[j] = e }
+            }
+        }
+        save()
     }
 
     func update(_ entry: Entry) {
         guard let i = entries.firstIndex(where: { $0.id == entry.id }) else { return }
-        entries[i] = entry; save()
+        entries[i] = entry
+        if !entry.needsInput { Alerts.clear([entry.id]) }
+        save()
     }
 
-    func delete(ids: [UUID]) { entries.removeAll { ids.contains($0.id) }; save() }
+    /// Saves what you changed in the entry sheet onto the entry as it is now, so a refund or tap that landed while the
+    /// sheet was open isn't undone by the copy the sheet started from.
+    func save(edit: Entry, from original: Entry) {
+        guard var e = entries.first(where: { $0.id == edit.id }) else { return }
+        if edit.amount != original.amount { e.amount = edit.amount }
+        if edit.kind != original.kind { e.kind = edit.kind }
+        if edit.category != original.category { e.category = edit.category }
+        if edit.method != original.method { e.method = edit.method }
+        if edit.person != original.person { e.person = edit.person }
+        if edit.note != original.note { e.note = edit.note }
+        if edit.date != original.date { e.date = edit.date }
+        e.question = edit.question
+        update(e)
+    }
+
+    /// The last delete, so it can be undone for a few seconds.
+    private(set) var lastDeleted: [Entry] = []
+
+    /// Deleting a split bill also deletes the friends' shares of it.
+    func delete(ids: [UUID]) {
+        let gone = Set(ids)
+        lastDeleted = entries.filter { gone.contains($0.id) || $0.splitOf.map(gone.contains) == true }
+        entries.removeAll { gone.contains($0.id) || $0.splitOf.map(gone.contains) == true }
+        Alerts.clear(lastDeleted.map(\.id))
+        save()
+    }
+
+    func undoDelete() {
+        entries += lastDeleted; lastDeleted = []; save()
+    }
 
     /// Splitting again replaces the earlier shares, so a later "it was 4 of us" edits instead of piling up.
     func applySplit(_ request: SplitRequest, to target: Entry) {
@@ -146,34 +256,81 @@ final class Store {
         save()
     }
 
-    /// Adds new rows and overwrites rows with the same id.
-    func importCSV(_ text: String) throws {
+    /// Adds rows this phone doesn't have. Rows it already has (same id) are left as they are on the phone.
+    @discardableResult
+    func importCSV(_ text: String) throws -> (added: Int, kept: Int) {
+        var index = Dictionary(entries.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
+        var added = 0, kept = 0
         for e in try CSV.decode(text) {
-            if let i = entries.firstIndex(where: { $0.id == e.id }) { entries[i] = e } else { entries.append(e) }
+            if index[e.id] != nil { kept += 1; continue }
+            index[e.id] = entries.count; entries.append(e); added += 1
         }
+        protectBackup = false // restored: backups are safe to replace again
         save()
+        return (added, kept)
     }
 
     private var backupFileName: String { UserDefaults.standard.string(forKey: "backupFileName") ?? "ledger-backup.csv" }
 
-    /// True if the folder already holds a backup (another install, a reinstall), so the app asks before replacing it.
-    func hasBackup(in url: URL) -> Bool {
+    /// The newest backup file in a folder: "ledger-backup.csv" or a dated "ledger-backup 2026-12-01 1015.csv" beside it.
+    nonisolated static func newestBackup(in folder: URL) -> URL? {
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        return files.filter { $0.lastPathComponent.hasPrefix("ledger-backup") && $0.pathExtension.lowercased() == "csv" }
+            .max { a, b in
+                let da = (try? a.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                let db = (try? b.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                return da < db
+            }
+    }
+
+    /// The folder backups go to now, if it can still be reached.
+    private var currentFolder: URL? {
+        guard let bookmark = UserDefaults.standard.data(forKey: bookmarkKey) else { return nil }
+        var stale = false
+        return try? URL(resolvingBookmarkData: bookmark, bookmarkDataIsStale: &stale)
+    }
+
+    /// The backup a chosen folder already holds (another install, a reinstall), so the app asks before using it.
+    /// nil when there's none, or when it's the folder you already back up to.
+    func existingBackup(in url: URL) -> URL? {
+        if let current = currentFolder, current.standardizedFileURL == url.standardizedFileURL { return nil }
         let ok = url.startAccessingSecurityScopedResource()
         defer { if ok { url.stopAccessingSecurityScopedResource() } }
-        return FileManager.default.fileExists(atPath: url.appending(path: "ledger-backup.csv").path)
+        return Self.newestBackup(in: url)
     }
+
+    /// Stops backing up; the files already in the folder stay.
+    func stopBackup() {
+        UserDefaults.standard.removeObject(forKey: bookmarkKey)
+        UserDefaults.standard.removeObject(forKey: "backupFolderName")
+        UserDefaults.standard.removeObject(forKey: "backupFileName")
+        backupFolderName = nil; backupProblem = nil
+        backupTask?.cancel()
+    }
+
+    /// Why the last backup failed; shown in the menu, and as an alert only the first time.
+    private(set) var backupProblem: String?
+    /// "Imported 12 entries…", shown once after an import.
+    var importResult: String?
 
     /// importExisting: merge the backup already in the folder, then keep backing up to it.
     /// Otherwise an existing backup is left untouched and a new file is written beside it.
     func setBackupFolder(_ url: URL, importExisting: Bool = false) {
+        if let current = currentFolder, current.standardizedFileURL == url.standardizedFileURL {
+            backupProblem = nil; backup(); return // the same folder again: keep using the same file
+        }
         let ok = url.startAccessingSecurityScopedResource()
         defer { if ok { url.stopAccessingSecurityScopedResource() } }
-        let existing = url.appending(path: "ledger-backup.csv")
-        let hasExisting = FileManager.default.fileExists(atPath: existing.path)
+        let existing = Self.newestBackup(in: url)
+        let hasExisting = existing != nil
         do {
             // Import first: if the file can't be read, nothing changes and it isn't overwritten.
-            if hasExisting && importExisting { try importCSV(String(contentsOf: existing, encoding: .utf8)) }
-            var name = "ledger-backup.csv"
+            if let existing, importExisting {
+                let r = try importCSV(String(contentsOf: existing, encoding: .utf8))
+                importResult = "Imported \(r.added) \(r.added == 1 ? "entry" : "entries") from \(existing.lastPathComponent)"
+                    + (r.kept > 0 ? ". \(r.kept) already on this phone were left as they are." : ".")
+            }
+            var name = existing?.lastPathComponent ?? "ledger-backup.csv"
             if hasExisting && !importExisting {
                 let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd HHmm"
                 name = "ledger-backup \(f.string(from: Date())).csv"
@@ -182,6 +339,7 @@ final class Store {
             UserDefaults.standard.set(url.lastPathComponent, forKey: "backupFolderName")
             UserDefaults.standard.set(name, forKey: "backupFileName")
             backupFolderName = url.lastPathComponent
+            backupProblem = nil
             backup()
         } catch {
             self.error = "Could not use that folder: \(error.localizedDescription)"
@@ -195,6 +353,7 @@ final class Store {
         } catch {
             self.error = "Could not save: \(error.localizedDescription)"
         }
+        refreshCaches()
         backup()
     }
 
@@ -203,33 +362,48 @@ final class Store {
     /// Writes the CSV off the main thread, half a second after the last change, so typing never waits on iCloud Drive.
     private func backup() {
         guard let bookmark = UserDefaults.standard.data(forKey: bookmarkKey) else { return }
-        let csv = CSV.encode(entries), name = backupFileName, key = bookmarkKey
+        let snapshot = entries, name = backupFileName, key = bookmarkKey, protect = protectBackup
         backupTask?.cancel()
         backupTask = Task {
             try? await Task.sleep(for: .milliseconds(500)) // a burst of saves writes once
             guard !Task.isCancelled else { return }
-            if let failure = await Task.detached(operation: { Store.write(csv, named: name, bookmark: bookmark, key: key) }).value {
-                error = failure
-            }
+            let result = await Task.detached {
+                Store.write(CSV.encode(snapshot), count: snapshot.count, named: name, bookmark: bookmark, key: key, protect: protect)
+            }.value
+            if let newName = result.renamed { UserDefaults.standard.set(newName, forKey: "backupFileName") }
+            // Say it once; the menu keeps showing it until a backup works again.
+            if let failure = result.error, failure != backupProblem { error = failure }
+            backupProblem = result.error
         }
     }
 
     /// Waits for a pending backup; the Shortcuts action calls this so the CSV is written before iOS suspends the app.
     func finishBackup() async { await backupTask?.value }
 
-    /// The error to show, or nil when the backup was written.
-    nonisolated private static func write(_ csv: String, named name: String, bookmark: Data, key: String) -> String? {
+    /// Writes the backup. When the ledger couldn't be loaded, or this would shrink the file to under half its rows,
+    /// a new dated file is written beside it instead, so the backup can never be wiped by a lost ledger.
+    nonisolated private static func write(_ csv: String, count: Int, named name: String, bookmark: Data, key: String,
+                                          protect: Bool) -> (error: String?, renamed: String?) {
         var stale = false
         guard let folder = try? URL(resolvingBookmarkData: bookmark, bookmarkDataIsStale: &stale) else {
-            return "Backup folder is not reachable. Pick it again from the menu."
+            return ("Backup folder is not reachable. Pick it again, or stop backing up, from the … menu.", nil)
         }
         let ok = folder.startAccessingSecurityScopedResource()
         defer { if ok { folder.stopAccessingSecurityScopedResource() } }
+        var target = name, renamed: String?
+        let old = folder.appending(path: name)
+        if let text = try? String(contentsOf: old, encoding: .utf8) {
+            let oldRows = text.reduce(0) { $1 == "\n" ? $0 + 1 : $0 } - 1
+            if protect || (oldRows > 4 && count < oldRows / 2) {
+                let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd HHmm"
+                target = "ledger-backup \(f.string(from: Date())).csv"; renamed = target
+            }
+        }
         var coordError: NSError?, writeError: Error?
-        NSFileCoordinator().coordinate(writingItemAt: folder.appending(path: name), options: .forReplacing, error: &coordError) { url in
+        NSFileCoordinator().coordinate(writingItemAt: folder.appending(path: target), options: .forReplacing, error: &coordError) { url in
             do { try csv.write(to: url, atomically: true, encoding: .utf8) } catch { writeError = error }
         }
         if stale, let fresh = try? folder.bookmarkData() { UserDefaults.standard.set(fresh, forKey: key) }
-        return (coordError ?? writeError).map { "Backup failed: \($0.localizedDescription)" }
+        return ((coordError ?? writeError).map { "Backup failed: \($0.localizedDescription)" }, renamed)
     }
 }

@@ -8,16 +8,18 @@ let paymentMethods = ["UPI", "Cash", "Credit Card", "Debit Card", "Card", "Bank 
 /// Emoji tiles for every category; tap one to choose it.
 struct CategoryGrid: View {
     @Binding var selection: String
+    @ScaledMetric(relativeTo: .caption2) private var tile = 76 // fewer, wider tiles at large text sizes
     var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 76), spacing: 8)], spacing: 8) {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: tile), spacing: 8)], spacing: 8) {
             ForEach(RuleParser.categoryNames, id: \.self) { name in
                 let on = selection == name
-                Button { withAnimation(.snappy) { selection = name } } label: {
+                Button { withAnimation(motion()) { selection = name } } label: {
                     VStack(spacing: 4) {
-                        Text(RuleParser.emoji(for: name)).font(.title2)
-                        Text(name).font(.caption2).lineLimit(2).multilineTextAlignment(.center).minimumScaleFactor(0.8)
+                        Text(RuleParser.emoji(for: name)).font(.title2).accessibilityHidden(true)
+                        Text(name).font(.caption2).lineLimit(3).multilineTextAlignment(.center)
                     }
                     .frame(maxWidth: .infinity, minHeight: 64)
+                    .padding(.vertical, 4)
                     .background(on ? AnyShapeStyle(accent.opacity(0.18)) : AnyShapeStyle(.fill.tertiary), in: .rect(cornerRadius: 12))
                     .overlay { if on { RoundedRectangle(cornerRadius: 12).stroke(accent, lineWidth: 2) } }
                 }
@@ -31,6 +33,32 @@ struct CategoryGrid: View {
     }
 }
 
+/// One chip: filled when chosen (white on the accent passes 4.5:1, accent text on a tint didn't), at least 44pt tall.
+/// The checkmark is drawn, not read: VoiceOver says "selected" from the trait.
+struct Chip: View {
+    let title: String
+    let on: Bool
+    let action: () -> Void
+    var body: some View {
+        Group {
+            if on {
+                Button(action: action) { label }.buttonStyle(.borderedProminent)
+            } else {
+                Button(action: action) { label }.buttonStyle(.bordered).tint(.secondary)
+            }
+        }
+        .controlSize(.large)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+    private var label: some View {
+        HStack(spacing: 4) {
+            if on { Image(systemName: "checkmark").font(.caption.bold()) }
+            Text(title)
+        }
+    }
+}
+
 /// One-of-many chips (payment method, person). Tapping the chosen one clears it.
 struct Chips: View {
     let options: [String]
@@ -40,10 +68,7 @@ struct Chips: View {
             HStack(spacing: 8) {
                 ForEach(options, id: \.self) { option in
                     let on = selection == option
-                    Button(on ? "✓ \(option)" : option) { withAnimation(.snappy) { selection = on ? "" : option } }
-                        .buttonStyle(.bordered)
-                        .tint(on ? accent : .secondary)
-                        .accessibilityAddTraits(on ? .isSelected : [])
+                    Chip(title: option, on: on) { withAnimation(motion()) { selection = on ? "" : option } }
                 }
             }
         }
@@ -60,12 +85,9 @@ struct MultiChips: View {
             HStack(spacing: 8) {
                 ForEach(options, id: \.self) { option in
                     let on = selected.contains(option)
-                    Button(on ? "✓ \(option)" : option) {
-                        withAnimation(.snappy) { if on { selected.removeAll { $0 == option } } else { selected.append(option) } }
+                    Chip(title: option, on: on) {
+                        withAnimation(motion()) { if on { selected.removeAll { $0 == option } } else { selected.append(option) } }
                     }
-                    .buttonStyle(.bordered)
-                    .tint(on ? accent : .secondary)
-                    .accessibilityAddTraits(on ? .isSelected : [])
                 }
             }
         }
@@ -82,6 +104,7 @@ struct HelpSheet: View {
         ("Lend and borrow", ["lent 2000 to Rahul", "borrowed 1000 from Amit", "got 2000 back from Rahul"]),
         ("Split a bill", ["split the outing with 3 people", "split wifi, he paid 700", "roommate ne wifi ka aadha de diya",
                           "split 1200 dinner with Rahul and Amit"]),
+        ("Refunds", ["amazon refunded 499"]),
         ("Trips", ["going on goa trip", "trip over"]),
         ("Delete", ["delete the latest entry", "delete today's entries", "all entries were test entries, please delete"]),
     ]
@@ -97,7 +120,7 @@ struct HelpSheet: View {
                     }
                 }
                 Section { Text("Several entries at once: put one per line. Deletes and splits always ask before changing anything.") }
-                    .font(.footnote).foregroundStyle(.secondary)
+                    .font(.footnote).foregroundStyle(subtle)
             }
             .navigationTitle("What Can I Type?")
             .navigationBarTitleDisplayMode(.inline)
@@ -114,6 +137,8 @@ struct SMSSetupSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @State private var sample = ""
+    @State private var preview: Entry?
+    @ScaledMetric(relativeTo: .footnote) private var badge = 22
 
     var body: some View {
         NavigationStack {
@@ -121,13 +146,13 @@ struct SMSSetupSheet: View {
                 Section {
                     Label {
                         if let last = store.lastMessageAt {
-                            Text("Working · last SMS added \(last.formatted(.relative(presentation: .named)))")
+                            Text("Working · last SMS received \(last.formatted(.relative(presentation: .named)))")
                         } else {
                             Text("Not set up yet")
                         }
                     } icon: {
                         Image(systemName: store.lastMessageAt == nil ? "circle.dashed" : "checkmark.circle.fill")
-                            .foregroundStyle(store.lastMessageAt == nil ? Color.secondary : accent)
+                            .foregroundStyle(store.lastMessageAt == nil ? subtle : accent)
                     }
                 } footer: {
                     Text("iPhone doesn't let any app read your messages. A one-time Shortcuts automation sends bank SMS to Simplest Ledger instead, in the background.")
@@ -141,29 +166,42 @@ struct SMSSetupSheet: View {
                     screenshot("ShortcutTrigger")
                     step(3, "Search Ledger, add Add to Ledger. Message: the blue Message. Show When Run off.")
                     screenshot("ShortcutAction")
-                    step(4, "Tap › next to where. Automation on, Confirm Before Run off.")
+                    step(4, "Tap › on Add to Ledger and set Sender to the blue Sender.")
+                    step(5, "Tap › next to where. Automation on, Confirm Before Run off.")
                     screenshot("ShortcutRun")
                     Button { openURL(URL(string: "shortcuts://")!) } label: {
                         Label("Open Shortcuts", systemImage: "arrow.up.forward.app")
                     }
                     .buttonStyle(.glassProminent).tint(accent)
                 } header: { Text("One-time setup, about a minute") } footer: {
-                    Text("Chats and OTPs are ignored automatically. On iOS 26: Automation tab → + → Message, then Run Immediately. Optional: tap › on Add to Ledger and set Sender to the blue Sender, so ads (senders ending in -P) are skipped.")
+                    Text("Chats and OTPs are ignored automatically. With the Sender set, ads (senders ending in -P) are skipped, and a text from a phone number waits in Needs input instead of being added. On iOS 26: Automation tab → + → Message, then Run Immediately.")
                 }
 
                 Section {
-                    TextField("Paste a bank SMS", text: $sample, axis: .vertical).lineLimit(2...5)
+                    TextField("Bank SMS", text: $sample, prompt: Text("Paste a bank SMS").foregroundStyle(subtle), axis: .vertical)
+                        .lineLimit(2...5)
                     if !sample.trimmingCharacters(in: .whitespaces).isEmpty {
                         if let reason = MessageFilter.ignoreReason(sample) {
-                            Label("Would be skipped: looks like \(reason)", systemImage: "nosign").foregroundStyle(.secondary)
+                            Label("Would be skipped: looks like \(reason)", systemImage: "nosign").foregroundStyle(subtle)
+                        } else if let preview {
+                            EntryRow(entry: preview) // preview only, nothing is saved
                         } else {
-                            EntryRow(entry: RuleParser.parse(sample)) // preview only, nothing is saved
+                            ProgressView()
                         }
                     }
                 } header: { Text("Try a message") } footer: {
-                    Text("Shows what would be saved. Nothing is added from here.")
+                    Text("Shows what would be saved, read the same way as a real SMS. Nothing is added from here.")
                 }
             }
+            // The same reading as a real SMS (Apple Intelligence, shop memory, refunds), once typing pauses.
+            .task(id: sample) {
+                preview = nil
+                try? await Task.sleep(for: .milliseconds(300))
+                guard !Task.isCancelled, MessageFilter.ignoreReason(sample) == nil,
+                      !sample.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+                preview = await SmartParser.preview(sample, store: store)
+            }
+            .task { Alerts.ask() } // SMS that need input arrive as notifications: ask while setting up, not later
             .navigationTitle("Read Bank SMS")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
@@ -175,7 +213,11 @@ struct SMSSetupSheet: View {
     }
 
     private func step(_ n: Int, _ text: String) -> some View {
-        Label { Text(text) } icon: { Text("\(n)").font(.footnote.bold()).frame(width: 22, height: 22).background(.fill.tertiary, in: .circle) }
+        Label { Text(text) } icon: {
+            Text("\(n)").font(.footnote.bold()).frame(minWidth: badge, minHeight: badge).background(.fill.tertiary, in: .circle)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Step \(n). \(text)")
     }
 }
 
@@ -183,28 +225,43 @@ struct SMSSetupSheet: View {
 struct EditView: View {
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
+    private let original: Entry
     @State private var entry: Entry
     @State private var amountText: String
     @State private var newPerson = ""
     @State private var reply = ""
-    @FocusState private var amountFocused: Bool
-    @FocusState private var replyFocused: Bool
+    @State private var confirmDiscard = false
+    @State private var showAllPurchases = false
+    @FocusState private var focus: Field?
+
+    enum Field { case amount, reply, person, note }
 
     init(entry: Entry) {
+        original = entry
         _entry = State(initialValue: entry)
         _amountText = State(initialValue: entry.amount.map { "\($0)" } ?? "")
     }
 
     private var draft: Entry {
         var e = entry
-        e.amount = Decimal(string: amountText.replacingOccurrences(of: ",", with: ""))
+        e.amount = RuleParser.number(amountText) // "12,50" is 12.50, "1,500" is 1500
         let typed = newPerson.trimmingCharacters(in: .whitespaces)
         if !typed.isEmpty { e.person = typed.capitalized }
         return e
     }
 
-    /// Live: the question disappears the moment you tap the answer.
-    private var question: String { draft.missingInfo() }
+    private var changed: Bool { draft != original || !reply.trimmingCharacters(in: .whitespaces).isEmpty }
+
+    /// Live: the question disappears the moment you tap the answer. A flag (unknown sender, "not an expense")
+    /// stays until you Save, which is how you confirm it.
+    private var question: String {
+        if draft.question == Refund.question { return Refund.question }
+        let missing = draft.missingInfo()
+        return missing.isEmpty && Store.flags.contains(draft.question) ? draft.question : missing
+    }
+    private var isFlag: Bool { Store.flags.contains(question) }
+
+    private var symbol: String { Currency.of(entry.currency ?? store.currency).symbol }
 
     var body: some View {
         NavigationStack {
@@ -212,71 +269,103 @@ struct EditView: View {
                 if !question.isEmpty {
                     Section {
                         Label { Text(question).font(.headline) } icon: {
-                            Image(systemName: "questionmark.circle.fill").foregroundStyle(.orange)
+                            Image(systemName: "questionmark.circle.fill").foregroundStyle(warningColor)
                         }
                         // Answer in words ("uber to office", "lent to Rahul") and get back to what you were doing.
-                        TextField("Type here", text: $reply)
-                            .font(.title3).focused($replyFocused).submitLabel(.done).onSubmit(save)
+                        if !isFlag {
+                        TextField("Answer", text: $reply,
+                                  prompt: Text(question == Refund.question ? "Type the shop, e.g. Amazon" : "Type here").foregroundStyle(subtle))
+                            .font(.title3).focused($focus, equals: .reply).submitLabel(.done).onSubmit(save)
                             .padding(10).background(accent.opacity(0.12), in: .rect(cornerRadius: 10))
-                    } footer: { Text("Type the answer and Save, or tap one below.") }
+                        }
+                    } footer: { Text(isFlag ? "Save keeps it as it is. Not real? Cancel, then swipe it away." : "Type the answer and Save, or tap one below.") }
                     .transition(.opacity)
                 }
-                if entry.question == Refund.question {
-                    Section {
-                        ForEach(Refund.candidates(for: entry, in: store.entries)) { p in
-                            Button {
-                                withAnimation(.snappy) { store.applyRefund(entry, to: p) }
-                                dismiss()
-                            } label: {
-                                LabeledContent(p.displayText, value: p.amount.map(money) ?? "")
-                            }
-                        }
-                    } header: { Text("Refund for which purchase?") } footer: { Text("Tap one to take the refund off it, or Save to keep this as money in.") }
-                }
+                if entry.question == Refund.question { refundSection }
                 Section {
                     HStack(spacing: 4) {
-                        Text(Currency.current.symbol).font(.largeTitle.bold()).foregroundStyle(.secondary)
+                        Text(symbol).font(.largeTitle.bold()).foregroundStyle(subtle).accessibilityHidden(true)
                         TextField("0", text: $amountText)
-                            .font(.largeTitle.bold()).keyboardType(.decimalPad).focused($amountFocused)
+                            .font(.largeTitle.bold()).keyboardType(.decimalPad).focused($focus, equals: .amount)
                             .accessibilityLabel("Amount")
                     }
                     Picker("Type", selection: $entry.kind) {
                         ForEach(Kind.allCases, id: \.self) { Text($0.label).tag($0) }
                     }
-                    if let total = entry.splitTotal { LabeledContent("Your share of", value: money(total)) }
+                    if let total = entry.splitTotal { LabeledContent("Your share of", value: money(total, code: entry.currency)) }
                 }
                 Section("Category") { CategoryGrid(selection: $entry.category) }
                 if entry.kind.needsPerson || !entry.person.isEmpty {
                     Section("Who") {
                         if !store.people.isEmpty { Chips(options: store.people, selection: $entry.person) }
                         TextField("Someone new", text: $newPerson).textInputAutocapitalization(.words)
+                            .focused($focus, equals: .person)
                     }
                 }
                 Section("Paid with") { Chips(options: paymentMethods, selection: $entry.method) }
                 Section {
                     DisclosureGroup("More") {
                         DatePicker("Date", selection: $entry.date, displayedComponents: .date)
-                        TextField("Note", text: $entry.note)
-                        LabeledContent("You typed", value: entry.raw)
+                        TextField("Note", text: $entry.note).focused($focus, equals: .note)
+                        LabeledContent("You typed") { Text(tagged(entry.raw)) }
                     }
                 }
             }
-            .animation(.snappy, value: question)
+            .animation(motion(), value: question)
             .onAppear {
-                if question == "How much was it?" { amountFocused = true } else if !question.isEmpty { replyFocused = true }
+                if question == "How much was it?" { focus = .amount } else if !question.isEmpty && question != Refund.question { focus = .reply }
             }
             .toolbar {
                 ToolbarItemGroup(placement: .keyboard) {
                     Spacer()
-                    Button("Done") { amountFocused = false; replyFocused = false }
+                    Button("Done") { focus = nil } // every field, not just two
                 }
             }
             .navigationTitle("Entry")
             .navigationBarTitleDisplayMode(.inline)
+            .interactiveDismissDisabled(changed) // swipe-down doesn't throw away what you typed
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { if changed { confirmDiscard = true } else { dismiss() } } }
                 ToolbarItem(placement: .confirmationAction) { Button("Save", action: save).bold().tint(accent) }
             }
+            .confirmationDialog("Discard your changes?", isPresented: $confirmDiscard, titleVisibility: .visible) {
+                Button("Discard Changes", role: .destructive) { dismiss() }
+                Button("Keep Editing", role: .cancel) {}
+            }
+        }
+    }
+
+    /// Purchases this refund could be for: the likely one first, each with its date, card and shop.
+    @ViewBuilder private var refundSection: some View {
+        let suggested = store.suggestedPurchase(for: entry)
+        let all = Refund.candidates(for: entry, in: store.entries)
+        let ordered = (suggested.map { [$0] } ?? []) + all.filter { $0.id != suggested?.id }
+        let list = showAllPurchases ? ordered : Array(ordered.prefix(5))
+        Section {
+            ForEach(list) { p in
+                Button {
+                    withAnimation(motion()) { store.applyRefund(entry, to: p) }
+                    dismiss()
+                } label: {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text((Shop.payee(p.raw) ?? p.displayText) + (p.id == suggested?.id ? " · Likely" : ""))
+                                .foregroundStyle(.primary).lineLimit(2)
+                            Text([p.date.formatted(.dateTime.day().month(.abbreviated).locale(english)),
+                                  Refund.card(p.raw).map { "card ••\($0)" } ?? "", p.category].filter { !$0.isEmpty }.joined(separator: " · "))
+                                .font(.caption).foregroundStyle(subtle)
+                        }
+                        Spacer()
+                        Text(p.amount.map { money($0, code: p.currency) } ?? "").monospacedDigit().foregroundStyle(.primary)
+                    }
+                }
+                .accessibilityElement(children: .combine)
+            }
+            if ordered.count > list.count {
+                Button("Show all \(ordered.count)") { withAnimation(motion()) { showAllPurchases = true } }
+            }
+        } header: { Text("Refund for which purchase?") } footer: {
+            Text("Tap one to take the refund off it, type the shop above, or Save to keep this as money in.")
         }
     }
 
@@ -285,8 +374,11 @@ struct EditView: View {
         let typed = reply.trimmingCharacters(in: .whitespacesAndNewlines)
         // A deliberate "Other" is fine once you've saved; a refund keeps its question so a typed shop can match it.
         if typed.isEmpty || e.question != Refund.question { e.question = e.missingInfo(checkCategory: false) }
-        withAnimation(.snappy) { store.update(e) }
-        if !typed.isEmpty { Task { await store.answer(e.id, with: typed) } }
+        withAnimation(motion()) { store.save(edit: e, from: original) }
+        if !typed.isEmpty {
+            let id = e.id
+            Task { if let problem = await store.answer(id, with: typed) { store.error = problem } }
+        }
         dismiss()
     }
 }
@@ -311,12 +403,18 @@ struct SplitSheet: View {
         _paidText = State(initialValue: pending.request.contributed.map { "\($0)" } ?? "")
     }
 
+    /// A name typed but not yet submitted still counts.
+    private var names: [String] {
+        let typed = newName.trimmingCharacters(in: .whitespaces).capitalized
+        return typed.isEmpty || picked.contains(typed) ? picked : picked + [typed]
+    }
+
     private var current: SplitRequest {
         var r = request
-        r.names = picked
-        r.others = max(r.others, picked.count, 1)
+        r.names = names
+        r.others = max(r.others, names.count, 1)
         if mode == .paidAmount {
-            r.contributed = Decimal(string: paidText.replacingOccurrences(of: ",", with: "")) ?? 0
+            r.contributed = RuleParser.number(paidText) ?? 0
             r.alreadyPaid = true
         } else {
             r.contributed = nil
@@ -324,29 +422,55 @@ struct SplitSheet: View {
         return r
     }
 
+    private var bill: Decimal { target.splitTotal ?? target.amount ?? 0 }
+
+    /// Why Split can't be tapped yet, or nil.
+    private var problem: String? {
+        guard mode == .paidAmount else { return nil }
+        let paid = current.contributed ?? 0
+        if paid <= 0 { return "Type what they paid." }
+        if bill > 0 && paid >= bill { return "They paid the whole bill or more. Use Lent or Borrowed instead." }
+        return nil
+    }
+
+    private var symbol: String { Currency.of(target.currency ?? store.currency).symbol }
+
     var body: some View {
         let result = Split.apply(current, to: target)
         NavigationStack {
             Form {
                 Section { EntryRow(entry: target) }
+                // The result first, so it's visible at the sheet's half height.
                 Section {
-                    Picker("How", selection: $mode.animation(.snappy)) {
+                    LabeledContent("Your share") {
+                        Text(money(result.updated.amount ?? 0, code: target.currency)).font(.title2.bold()).foregroundStyle(.primary)
+                    }
+                    if mode == .equal && !current.alreadyPaid {
+                        LabeledContent("Each owes you", value: money(result.owed.first?.amount ?? 0, code: target.currency))
+                    }
+                } footer: { Text(problem ?? "Total bill \(money(result.updated.splitTotal ?? 0, code: target.currency))") }
+                .contentTransition(.numericText()) // shares roll as you change the choices
+                .animation(motion(), value: current)
+                Section {
+                    Picker("How", selection: $mode.animation(motion())) {
                         Text("Split equally").tag(Mode.equal)
-                        Text("They paid \(Currency.current.symbol)…").tag(Mode.paidAmount)
+                        Text("They paid \(symbol)…").tag(Mode.paidAmount)
                     }
                     .pickerStyle(.segmented)
                 }
                 if mode == .equal {
                     Section("With") {
+                        // Shows and changes the same number: at least as many as the names picked.
                         Stepper("\(current.others) other\(current.others == 1 ? "" : "s")",
-                                value: $request.others, in: max(1, picked.count)...20)
+                                value: Binding(get: { current.others }, set: { request.others = $0 }),
+                                in: max(1, names.count)...20)
                         let options = (store.people + picked).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
                         if !options.isEmpty { MultiChips(options: options, selected: $picked) }
                         TextField("Add a name", text: $newName)
                             .textInputAutocapitalization(.words)
                             .onSubmit {
                                 let n = newName.trimmingCharacters(in: .whitespaces).capitalized
-                                if !n.isEmpty && !picked.contains(n) { withAnimation(.snappy) { picked.append(n) } }
+                                if !n.isEmpty && !picked.contains(n) { withAnimation(motion()) { picked.append(n) } }
                                 newName = ""
                             }
                         Toggle("They already paid me", isOn: $request.alreadyPaid)
@@ -354,32 +478,70 @@ struct SplitSheet: View {
                 } else {
                     Section("They paid") {
                         HStack(spacing: 4) {
-                            Text(Currency.current.symbol).font(.title2.bold()).foregroundStyle(.secondary)
+                            Text(symbol).font(.title2.bold()).foregroundStyle(subtle).accessibilityHidden(true)
                             TextField("0", text: $paidText).font(.title2.bold()).keyboardType(.decimalPad)
                                 .accessibilityLabel("Amount they paid")
                         }
                     }
                 }
-                Section {
-                    LabeledContent("Your share") {
-                        Text(money(result.updated.amount ?? 0)).font(.title2.bold()).foregroundStyle(.primary)
-                    }
-                    if mode == .equal && !current.alreadyPaid {
-                        LabeledContent("Each owes you", value: money(result.owed.first?.amount ?? 0))
-                    }
-                } footer: { Text("Total bill \(money(result.updated.splitTotal ?? 0))") }
-                .contentTransition(.numericText()) // shares roll as you change the choices
-                .animation(.snappy, value: current)
             }
             .navigationTitle("Split")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Split") { withAnimation(.snappy) { store.applySplit(current, to: target) }; dismiss() }.bold()
+                    Button("Split") { withAnimation(motion()) { store.applySplit(current, to: target) }; dismiss() }.bold()
+                        .disabled(problem != nil)
                 }
             }
         }
         .presentationDetents([.medium, .large])
+    }
+}
+
+/// First launch: three short pages on what the app does, then straight to typing.
+struct IntroView: View {
+    /// true when they chose to set up bank SMS now.
+    let done: (Bool) -> Void
+    @State private var page = 0
+
+    var body: some View {
+        VStack(spacing: 0) {
+            TabView(selection: $page) {
+                card(symbol: "text.bubble", title: "Type it like you'd say it",
+                     text: "“1500 snacks via UPI”, “lent 2000 to Rahul”, “uber 220 yesterday”. Hindi and Hinglish work too.").tag(0)
+                card(symbol: "message.badge", title: "Bank SMS, added for you",
+                     text: "A one-time Shortcuts automation sends bank texts here. OTPs, ads and chats are skipped.").tag(1)
+                card(symbol: "bell.badge", title: "Asked only when unsure",
+                     text: "If an SMS is unclear or a refund needs its purchase, a notification asks. Answer it right there.").tag(2)
+            }
+            .tabViewStyle(.page(indexDisplayMode: .always))
+            .indexViewStyle(.page(backgroundDisplayMode: .always))
+            VStack(spacing: 12) {
+                if page < 2 {
+                    Button { withAnimation(motion()) { page += 1 } } label: { Text("Next").bold().frame(maxWidth: .infinity) }
+                        .buttonStyle(.glassProminent).controlSize(.large)
+                    Button("Skip") { done(false) }.frame(minHeight: 44)
+                } else {
+                    Button { Alerts.ask(); done(true) } label: { Text("Set Up Bank SMS").bold().frame(maxWidth: .infinity) }
+                        .buttonStyle(.glassProminent).controlSize(.large)
+                    Button("Later, Just Let Me Type") { done(false) }.frame(minHeight: 44)
+                }
+            }
+            .padding()
+        }
+        .tint(accent)
+    }
+
+    private func card(symbol: String, title: String, text: String) -> some View {
+        VStack(spacing: 20) {
+            Spacer()
+            Image(systemName: symbol).font(.system(size: 64)).foregroundStyle(accent).accessibilityHidden(true)
+            Text(title).font(.title.bold()).multilineTextAlignment(.center)
+            Text(text).font(.body).foregroundStyle(subtle).multilineTextAlignment(.center)
+            Spacer()
+        }
+        .padding(.horizontal, 32)
+        .accessibilityElement(children: .combine)
     }
 }

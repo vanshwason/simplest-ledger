@@ -8,11 +8,36 @@ public enum Shop {
         "care", "dial", "reply", "message", "ending", "linked", "value", "mandate", "autopay", "onwards", "immediately",
         "unauthorised", "unauthorized", "contact", "visit", "issue", "issued", "number", "total", "thank", "thanks", "team",
         "regards", "debit", "withdrawn", "withdrawal", "deducted", "charged", "transferred", "payment", "received", "update",
-        "hsbc", "citi", "indusind", "sbicard", "rbl", "bandhan", "amex", "visa", "mastercard", "rupay", "wallet", "sbiinb"]
+        "hsbc", "citi", "indusind", "sbicard", "rbl", "bandhan", "amex", "visa", "mastercard", "rupay", "wallet", "sbiinb",
+        "dispute", "mob", "mobile", "banking", "net", "vpa", "acct", "dear", "user", "refno", "kindly", "beneficiary",
+        "payee", "your", "card", "ending", "india", "pvt", "ltd", "limited", "private", "online"]
+
+    /// "to VPA blinkit@ybl", "trf to UBER INDIA", "at AMAZON PAY IN", "; BLINKIT credited", "Info: BIL*ONL*ELECTRICITY":
+    /// where a bank text names who was paid. The rest of a bank text is the bank's own wording.
+    static let payeeRegex = try! Regex(#"([a-z][\w.\-]*)@[a-z]+|(?:\bto|\bat|\btowards|\binfo:?|\bfrom|\bfor)\s+(?:vpa\s+)?([a-z][\w&*.\-]*(?:\s+[a-z][\w&*.\-]*){0,2})|;\s*([a-z][\w ]{2,30}?)\s+credited"#).ignoresCase()
 
     /// Letter-only words that can name a shop. Reference numbers are left out: they never repeat.
+    /// In a bank text only the payee counts, so "Dear UPI user … Refno" never ties two different shops together.
     public static func words(_ text: String) -> Set<String> {
-        Refund.marks(text).filter { $0.allSatisfy(\.isLetter) && !boilerplate.contains($0) }
+        let lower = text.lowercased()
+        let bank = lower.contains("a/c") || lower.contains("acct") || ["account", "card", "upi", "vpa", "refno"].contains { lower.contains($0) }
+        let source = bank ? lower.matches(of: payeeRegex).map { m in
+            [1, 2, 3].compactMap { i in m.output[i].substring.map(String.init) }.joined(separator: " ")
+        }.joined(separator: " ") : text
+        return Refund.marks(source).filter { $0.allSatisfy(\.isLetter) && !boilerplate.contains($0) }
+    }
+
+    /// Who a bank text says was paid, for showing in the list instead of the SMS's start: "blinkit", "UBER INDIA".
+    public static func payee(_ text: String) -> String? {
+        let lower = text.lowercased()
+        for m in lower.matches(of: payeeRegex) {
+            for i in [1, 2, 3] {
+                guard let found = m.output[i].substring else { continue }
+                let phrase = String(found).trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+                if !words(phrase).isEmpty { return phrase.capitalized }
+            }
+        }
+        return nil
     }
 
     /// Words seen on entries of 3 or more categories are part of the bank's wording, not a shop.

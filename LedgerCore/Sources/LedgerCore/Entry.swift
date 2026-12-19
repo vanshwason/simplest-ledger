@@ -46,6 +46,17 @@ public struct Entry: Codable, Identifiable, Equatable, Sendable {
     public var source: String?
     /// Total refunded on a purchase so far; `amount` is what's left. Optional so older ledgers load.
     public var refunded: Decimal?
+    /// Each refund taken off this purchase, so a repeat of one isn't counted twice.
+    public var refunds: [RefundNote]?
+    /// On a refund waiting in Needs input: the purchase it most likely came off, suggested for one-tap Apply.
+    public var refundFor: UUID?
+    /// Currency of the amount, e.g. "USD". nil means the ledger's own currency (entries saved before currencies).
+    public var currency: String?
+
+    public struct RefundNote: Codable, Equatable, Sendable {
+        public var date: Date, amount: Decimal, text: String
+        public init(date: Date, amount: Decimal, text: String) { self.date = date; self.amount = amount; self.text = text }
+    }
 
     public var needsInput: Bool { !question.isEmpty }
 
@@ -72,15 +83,23 @@ public struct Entry: Codable, Identifiable, Equatable, Sendable {
         if info.category != "Other" && !info.category.isEmpty { e.category = info.category }
         if e.method.isEmpty { e.method = info.method }
         if !info.person.isEmpty { e.person = info.person }
+        // "Rahul" alone answers "Who was this with?".
+        if e.kind.needsPerson && e.person.isEmpty, question == "Who was this with?",
+           let name = reply.split(whereSeparator: { !$0.isLetter }).first(where: { w in
+               w.count >= 2 && !RuleParser.stopWords.contains(w.lowercased()) && !RuleParser.keywords.contains(w.lowercased()) }) {
+            e.person = String(name).capitalized
+        }
         e.note = [e.note, reply].filter { !$0.isEmpty }.joined(separator: " · ")
-        e.question = e.missingInfo()
+        // You answered: a reply with no category word ("stuff for home") keeps Other rather than asking again.
+        e.question = e.missingInfo(checkCategory: false)
         return e
     }
 
     /// What we still need to know, or "" when the entry is complete.
     /// `checkCategory` is off after you save by hand, so a deliberate "Other" stays.
     public func missingInfo(checkCategory: Bool = true) -> String {
-        guard let amount, amount > 0 else { return "How much was it?" }
+        // A purchase refunded in full is ₹0 and complete.
+        guard let amount, amount > 0 || (refunded ?? 0) > 0 else { return "How much was it?" }
         if kind.needsPerson && person.isEmpty { return "Who was this with?" }
         if checkCategory && kind == .expense && category == "Other" { return "What was this spent on?" }
         return ""

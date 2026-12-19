@@ -6,3 +6,4 @@ build/
 Payload/
 out/
 shots/
+*.log

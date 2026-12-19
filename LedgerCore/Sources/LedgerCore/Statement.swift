@@ -21,6 +21,8 @@ public enum Statement {
         /// Spending in each of the last 6 months, oldest first ("Jun" … this month).
         public var history: [Line] = []
         public var recurring: [Recurring.Item] = []
+        /// Spending this month in currencies other than the ledger's, one line each ("USD", 86): never added to the totals.
+        public var otherCurrencies: [Line] = []
 
         /// "You spent ₹18,450 in November, ₹2,100 less than October."
         public var sentence: String {
@@ -32,9 +34,12 @@ public enum Statement {
         }
     }
 
-    public static func summary(for month: Date, entries: [Entry], calendar: Calendar = .current) -> Summary {
+    public static func summary(for month: Date, entries all: [Entry], calendar: Calendar = .current) -> Summary {
         var s = Summary()
         guard let interval = calendar.dateInterval(of: .month, for: month) else { return s }
+        // Totals are in the ledger's currency; an entry kept in another currency is listed apart.
+        let own = Currency.current.code
+        let entries = all.filter { $0.currency == nil || $0.currency == own }
         let fmt = DateFormatter()
         fmt.locale = Locale(identifier: "en_US_POSIX"); fmt.calendar = calendar; fmt.timeZone = calendar.timeZone
         fmt.dateFormat = "MMMM"
@@ -47,19 +52,21 @@ public enum Statement {
                 .sorted { $0.amount != $1.amount ? $0.amount > $1.amount : $0.name < $1.name }
         }
 
-        s.entries = entries.filter { interval.contains($0.date) }.sorted { $0.date < $1.date }
+        // Half-open months: an entry at exactly 00:00 on the 1st belongs to the new month only.
+        func inside(_ i: DateInterval, _ d: Date) -> Bool { i.start <= d && d < i.end }
+        s.entries = entries.filter { inside(interval, $0.date) }.sorted { $0.date < $1.date }
         let expenses = s.entries.filter { $0.kind == .expense }
         s.spent = sum(expenses)
         if let prev = calendar.date(byAdding: .month, value: -1, to: month),
            let prevInterval = calendar.dateInterval(of: .month, for: prev) {
             s.previousMonth = fmt.string(from: prev)
-            s.previousSpent = sum(entries.filter { $0.kind == .expense && prevInterval.contains($0.date) })
+            s.previousSpent = sum(entries.filter { $0.kind == .expense && inside(prevInterval, $0.date) })
         }
         s.byKind = Kind.allCases.map { k in (k, sum(s.entries.filter { $0.kind == k })) }.filter { $0.total != 0 }
         s.moneyIn = sum(s.entries.filter(\.kind.isIn)); s.moneyOut = sum(s.entries.filter { !$0.kind.isIn })
         s.categories = lines(expenses) { $0.category }
         s.methods = lines(s.entries.filter { !$0.kind.isIn }) { $0.method.isEmpty ? "Not specified" : $0.method }
-        s.trips = Set(s.entries.compactMap(\.trip)).sorted().map { Line(name: $0, amount: entries.spent(onTrip: $0)) }
+        s.trips = Set(s.entries.compactMap(\.trip)).sorted().map { Line(name: $0, amount: s.entries.spent(onTrip: $0)) }
 
         // Balances run across all history up to the end of this month.
         var balance: [String: Decimal] = [:]
@@ -72,12 +79,17 @@ public enum Statement {
             }
         }
         s.people = balance.filter { $0.value != 0 }.map { Line(name: $0.key, amount: $0.value) }.sorted { $0.name < $1.name }
-        s.needsInput = s.entries.filter(\.needsInput)
+        s.needsInput = all.filter { interval.start <= $0.date && $0.date < interval.end && $0.needsInput }
+        var other: [String: Decimal] = [:]
+        for e in all where e.kind == .expense && interval.start <= e.date && e.date < interval.end {
+            if let c = e.currency, c != own, let a = e.amount { other[c, default: 0] += a }
+        }
+        s.otherCurrencies = other.sorted { $0.key < $1.key }.map { Line(name: $0.key, amount: $0.value) }
 
         func running(_ interval: DateInterval, upTo day: Int?) -> [Decimal] {
             let days = calendar.range(of: .day, in: .month, for: interval.start)?.count ?? 30
             var daily = [Decimal](repeating: 0, count: min(day ?? days, days))
-            for e in entries where e.kind == .expense && interval.contains(e.date) {
+            for e in entries where e.kind == .expense && inside(interval, e.date) {
                 let d = calendar.component(.day, from: e.date) - 1
                 if d < daily.count { daily[d] += e.amount ?? 0 }
             }
@@ -85,7 +97,7 @@ public enum Statement {
             return daily.map { total += $0; return total }
         }
         let now = Date()
-        s.pace = running(interval, upTo: interval.contains(now) ? calendar.component(.day, from: now) : nil)
+        s.pace = running(interval, upTo: inside(interval, now) ? calendar.component(.day, from: now) : nil)
         if let prev = calendar.date(byAdding: .month, value: -1, to: month), let p = calendar.dateInterval(of: .month, for: prev) {
             s.previousPace = running(p, upTo: nil)
         }
@@ -93,7 +105,7 @@ public enum Statement {
         s.history = (-5...0).compactMap { offset in
             guard let m = calendar.date(byAdding: .month, value: offset, to: month),
                   let i = calendar.dateInterval(of: .month, for: m) else { return nil }
-            return Line(name: fmt.string(from: m), amount: sum(entries.filter { $0.kind == .expense && i.contains($0.date) }))
+            return Line(name: fmt.string(from: m), amount: sum(entries.filter { $0.kind == .expense && inside(i, $0.date) }))
         }
         s.recurring = Recurring.find(in: entries.filter { $0.date < interval.end })
         return s
@@ -126,6 +138,7 @@ public enum Statement {
             lines += ["", s.sentence, ""] + s.byKind.map { pad($0.kind.label) + money($0.total) }
             lines += ["", pad("Money in") + money(s.moneyIn), pad("Money out") + money(s.moneyOut),
                       pad("Net") + money(s.moneyIn - s.moneyOut)]
+            for o in s.otherCurrencies { lines.append(pad("Also spent") + money(o.amount, code: o.name) + " (not in the totals)") }
         }
         section(.categories, "SPENDING BY CATEGORY", s.categories)
         section(.methods, "MONEY OUT BY PAYMENT METHOD", s.methods)

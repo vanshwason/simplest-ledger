@@ -33,4 +33,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: app.simple.ledger # keep: changing it would install a second app without your data
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         SWIFT_VERSION: "5.0"
+        # English only for now; Xcode fills the String Catalog from the app's text at build time, ready for translations.
+        SWIFT_EMIT_LOC_STRINGS: YES
+        LOCALIZATION_PREFERS_STRING_CATALOGS: YES
         TARGETED_DEVICE_FAMILY: "1"

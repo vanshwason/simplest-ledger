@@ -57,6 +57,8 @@ Spending pace, last 6 months, by category, payment method, recurring payments, w
 - **No account, no sign-up, no tracking, no ads.** The app never connects to the internet.
 - Smart parsing runs **on the device** (Apple Intelligence on iPhone 15 Pro+, or a built-in offline parser).
 - Receipts are read on the phone and never saved. Backups go only to a folder you pick.
+- Your ledger (`ledger.json`) and its CSV copy are visible in the **Files** app under *On My iPhone › Simplest Ledger*, and on a computer the phone is plugged into, so you can copy them out by hand. Anyone with your unlocked phone can see them there, as with your photos.
+- Refunds never change a purchase on their own: they wait in **Needs input** with the likely purchase suggested, and you tap Apply. A text from a phone number (not a bank's sender ID) waits there too.
 
 ## 📲 Install (free)
 
@@ -89,13 +91,12 @@ iOS doesn't let apps read SMS, so a Shortcuts automation hands each message to t
 3. Tap **Search** at the bottom, type **Ledger**, pick **Add to Ledger**. Set *Message* to the blue **Message**. Turn **Show When Run** off.
 
    <img src="docs/shortcut/2-action.png" width="360" alt="Add to Ledger action with the message and Show When Run off">
-4. Tap **›** next to *where*: **Automation** on, **Confirm Before Run** off.
+4. Tap **›** on Add to Ledger and set *Sender* to the blue **Sender**. Ads (senders ending in **-P**) are then skipped, and a text from an ordinary phone number waits in Needs input instead of being added.
+5. Tap **›** next to *where*: **Automation** on, **Confirm Before Run** off.
 
    <img src="docs/shortcut/3-run.png" width="360" alt="Automation on, Confirm Before Run off">
 
 On iOS 26: Shortcuts → **Automation** tab → **+** → **Message**, then the same settings, with **Run Immediately**.
-
-Optional, India: tap **›** on Add to Ledger and set *Sender* to the blue **Sender**. Ads come from senders ending in **-P** and are skipped.
 
 ---
 

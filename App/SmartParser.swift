@@ -27,15 +27,19 @@ struct AIEntry {
 }
 
 /// Rules first (instant, offline), then Apple's on-device model refines when it is available.
+/// On the main actor, so it reads the ledger's currency where the app sets it; the model call itself still runs elsewhere.
+@MainActor
 enum SmartParser {
     static func parse(_ text: String) async -> Entry {
         var entry = RuleParser.parse(text)
         if SystemLanguageModel.default.isAvailable, let ai = try? await ask(text) {
             // An amount in another currency stays empty for you to fill in; the model would copy it as is.
-            if entry.amount == nil, ai.amount > 0, !text.lowercased().contains(RuleParser.foreignRegex) { entry.amount = Decimal(string: String(ai.amount)) }
+            if entry.amount == nil, ai.amount > 0, !text.lowercased().contains(RuleParser.foreignRegex) {
+                entry.amount = Decimal(string: String(ai.amount))
+            }
             // A refund or reversal the rules caught stays money in; the model reads "transaction of INR…" as spent.
             if !Refund.isRefund(entry) { entry.kind = Kind(rawValue: ai.kind) ?? entry.kind }
-            if ai.category != "Other" || entry.category == "Other" { entry.category = ai.category }
+            if !entry.kind.needsPerson, ai.category != "Other" || entry.category == "Other" { entry.category = ai.category }
             if entry.method.isEmpty, ai.method != "Unknown" { entry.method = ai.method }
             if !ai.person.isEmpty, entry.kind.needsPerson { entry.person = ai.person } // "to VPA test@ybl" isn't a person
             entry.note = ai.note
@@ -46,6 +50,15 @@ enum SmartParser {
             }
         }
         entry.question = entry.missingInfo()
+        return entry
+    }
+
+    /// What an SMS would become, without saving it: the same reading, shop memory and refund check as a real one.
+    static func preview(_ text: String, store: Store) async -> Entry {
+        var entry = await parse(text)
+        entry.source = "sms"
+        if let category = Shop.lastCategory(for: entry, in: store.entries) { entry.category = category; entry.question = entry.missingInfo() }
+        if Refund.isRefund(entry) { _ = store.prepareRefund(&entry) }
         return entry
     }
 

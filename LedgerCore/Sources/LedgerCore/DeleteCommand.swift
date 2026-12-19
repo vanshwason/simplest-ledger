@@ -8,6 +8,12 @@ public struct DeleteRequest: Equatable, Sendable {
     public var amount: Decimal?
     /// 0 = today, -1 = yesterday.
     public var dayOffset: Int?
+    /// The text asked for something the command can't do ("everything except rent"): nothing is selected.
+    public var unsupported = false
+
+    public init(all: Bool, hint: [String], amount: Decimal?, dayOffset: Int?, unsupported: Bool = false) {
+        self.all = all; self.hint = hint; self.amount = amount; self.dayOffset = dayOffset; self.unsupported = unsupported
+    }
 }
 
 public enum DeleteCommand {
@@ -22,6 +28,13 @@ public enum DeleteCommand {
     public static func parse(_ text: String) -> DeleteRequest? {
         let words = text.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
         guard words.contains(where: triggers.contains) else { return nil }
+        // "paid 500 to remove the tree" is a spend that happens to say remove.
+        let spendWords: Set<String> = ["paid", "spent", "debited", "bought", "kharcha", "diye"]
+        if RuleParser.amount(in: text) != nil, words.contains(where: spendWords.contains) { return nil }
+        // "delete everything except rent": negation isn't supported, so select nothing rather than the wrong thing.
+        if words.contains(where: ["except", "but", "besides", "chhodke", "chodke", "siwa", "sivay"].contains) {
+            return DeleteRequest(all: false, hint: [], amount: nil, dayOffset: nil, unsupported: true)
+        }
         let day: Int? = words.contains { ["today", "todays", "aaj"].contains($0) } ? 0
             : words.contains { ["yesterday", "yesterdays", "kal"].contains($0) } ? -1 : nil
         let hint = words.filter { w in
@@ -33,12 +46,13 @@ public enum DeleteCommand {
 
     /// Entries the request points at. Nothing specific ("delete that") means the latest entry.
     public static func matches(_ r: DeleteRequest, in entries: [Entry], now: Date = Date(), calendar: Calendar = .current) -> [UUID] {
+        if r.unsupported { return [] }
         let picked = entries.filter { e in
             if let d = r.dayOffset, let day = calendar.date(byAdding: .day, value: d, to: now),
                !calendar.isDate(e.date, inSameDayAs: day) { return false }
             if let a = r.amount, e.amount != a, e.splitTotal != a { return false }
             if !r.hint.isEmpty {
-                let words = (e.raw + " " + e.note + " " + e.category + " " + e.person).lowercased()
+                let words = (e.raw + " " + e.note + " " + e.category + " " + e.person + " " + (e.trip ?? "")).lowercased()
                     .split(whereSeparator: { !$0.isLetter && !$0.isNumber })
                 return r.hint.contains { h in words.contains { $0.hasPrefix(h) } }
             }

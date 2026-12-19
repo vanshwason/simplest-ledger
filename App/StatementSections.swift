@@ -5,30 +5,48 @@ import LedgerCore
 /// The month at a glance: one sentence and two numbers on top, then bars per category, people, and the entries.
 struct StatementSections: View {
     let s: Statement.Summary
+    /// The needs-input row takes you to those entries.
+    var openNeedsInput: () -> Void = {}
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric private var chartHeight = 160
 
     var body: some View {
         Section {
             Text(s.sentence).font(.title3)
             if !s.entries.isEmpty {
-                HStack(spacing: 10) {
+                // Side by side; stacked at the largest text sizes so the amounts aren't shrunk or cut.
+                let tiles = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
+                tiles {
                     tile("Spent", s.spent, .primary)
-                    tile("Money in", s.moneyIn, .green)
+                    tile("Money in", s.moneyIn, moneyInColor)
                 }
                 .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 12, trailing: 16))
             }
+            ForEach(s.otherCurrencies) { o in
+                row("Also spent in \(o.name)", money(o.amount, code: o.name)).foregroundStyle(subtle)
+            }
+        } footer: {
+            if !s.otherCurrencies.isEmpty { Text("Amounts in other currencies aren't added to the totals.") }
         }
         if !s.needsInput.isEmpty {
             Section {
-                Label("\(s.needsInput.count) \(s.needsInput.count == 1 ? "entry needs" : "entries need") input",
-                      systemImage: "questionmark.circle.fill")
-                    .foregroundStyle(.orange)
+                Button(action: openNeedsInput) {
+                    HStack {
+                        Label("\(s.needsInput.count) \(s.needsInput.count == 1 ? "entry needs" : "entries need") input",
+                              systemImage: "questionmark.circle.fill")
+                            .foregroundStyle(warningColor)
+                        Spacer()
+                        Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(subtle).accessibilityHidden(true)
+                    }
+                }
+                .accessibilityHint("Shows them in the list")
             }
         }
         if s.pace.count > 1 || s.previousPace.count > 1 {
-            Section("Spending pace") { pace.frame(height: 160).padding(.vertical, 6) }
+            Section("Spending pace") { pace.frame(height: chartHeight).padding(.vertical, 6) }
         }
         if s.history.contains(where: { $0.amount > 0 }) {
-            Section("Last 6 months") { history.frame(height: 140).padding(.vertical, 6) }
+            Section("Last 6 months") { history.frame(height: chartHeight * 0.9).padding(.vertical, 6) }
         }
         bars("By category", s.categories)
         bars("Paid with", s.methods)
@@ -39,17 +57,17 @@ struct StatementSections: View {
                         VStack(alignment: .leading) {
                             Text(r.name)
                             Text("Next around " + r.next.formatted(.dateTime.day().month(.abbreviated).locale(english)))
-                                .font(.caption).foregroundStyle(.secondary)
+                                .font(.caption).foregroundStyle(subtle)
                         }
                         Spacer()
-                        Text(money(r.amount)).monospacedDigit()
+                        Text(money(r.amount)).monospacedDigit().accessibilityLabel(spoken(r.amount))
                     }
                     .accessibilityElement(children: .combine)
                 }
             } header: { Text("Recurring") } footer: { Text("Paid about once a month, the last 3 times.") }
         }
         if !s.trips.isEmpty {
-            Section("Trips") { ForEach(s.trips) { row($0.name, $0.amount) } }
+            Section("Trips") { ForEach(s.trips) { row($0.name, money($0.amount)) } }
         }
         if !s.people.isEmpty {
             Section("People") {
@@ -57,8 +75,10 @@ struct StatementSections: View {
                     HStack {
                         Text(p.amount > 0 ? "\(p.name) owes you" : "You owe \(p.name)")
                         Spacer()
-                        Text(money(abs(p.amount))).monospacedDigit().foregroundStyle(p.amount > 0 ? .green : .orange)
+                        Text(money(abs(p.amount))).monospacedDigit().foregroundStyle(p.amount > 0 ? moneyInColor : warningColor)
+                            .accessibilityLabel(spoken(abs(p.amount)))
                     }
+                    .accessibilityElement(children: .combine)
                 }
             }
         }
@@ -70,11 +90,12 @@ struct StatementSections: View {
                             VStack(alignment: .leading) {
                                 Text(e.category.isEmpty ? e.kind.label : e.category)
                                 Text(e.date.formatted(.dateTime.day().month(.abbreviated).locale(english)) + " · " + e.kind.label)
-                                    .font(.caption).foregroundStyle(.secondary)
+                                    .font(.caption).foregroundStyle(subtle)
                             }
                             Spacer()
-                            Text(e.amount.map(money) ?? "?").monospacedDigit()
+                            Text(e.amount.map(money) ?? "?").monospacedDigit().accessibilityLabel(spoken(e.amount))
                         }
+                        .accessibilityElement(children: .combine)
                     }
                 }
             }
@@ -96,32 +117,40 @@ struct StatementSections: View {
                     .lineStyle(StrokeStyle(lineWidth: 3))
             }
         }
-        .chartForegroundStyleScale([s.month: accent, s.previousMonth: Color.secondary])
+        .chartForegroundStyleScale([s.month: accent, s.previousMonth: subtle])
         .chartYAxis { AxisMarks { v in AxisGridLine(); AxisValueLabel { Text(short(v.as(Double.self) ?? 0)) } } }
         .chartXAxisLabel("Day of the month")
+        // One summary for VoiceOver instead of a point per day.
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Spending pace")
+        .accessibilityValue("\(spoken(s.pace.last ?? 0)) by day \(s.pace.count) of \(s.month); \(s.previousMonth) ended at \(spoken(s.previousPace.last ?? 0))")
     }
 
     private var history: some View {
         Chart(s.history) { line in
             BarMark(x: .value("Month", line.name), y: .value("Spent", double(line.amount)))
-                .foregroundStyle(line.name == s.history.last?.name ? accent : Color.secondary.opacity(0.5))
+                .foregroundStyle(line.name == s.history.last?.name ? accent : subtle) // 3:1 against the background
                 .cornerRadius(4)
+                .accessibilityLabel(line.name)
+                .accessibilityValue(spoken(line.amount))
         }
         .chartYAxis { AxisMarks { v in AxisGridLine(); AxisValueLabel { Text(short(v.as(Double.self) ?? 0)) } } }
     }
 
     private func double(_ d: Decimal) -> Double { NSDecimalNumber(decimal: d).doubleValue }
 
-    /// Axis labels: "12k" rather than "₹12,000".
+    /// Axis labels: "12k" rather than "₹12,000", with the same digits and separators as every amount in the app.
     private func short(_ v: Double) -> String {
-        v >= 1000 ? (v / 1000).formatted(.number.precision(.fractionLength(0...1))) + "k" : v.formatted(.number.precision(.fractionLength(0)))
+        v >= 1000 ? (v / 1000).formatted(.number.precision(.fractionLength(0...1)).locale(english)) + "k"
+                  : v.formatted(.number.precision(.fractionLength(0)).locale(english))
     }
 
     private func tile(_ label: String, _ value: Decimal, _ color: Color) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(label).font(.subheadline).foregroundStyle(.secondary)
+            Text(label).font(.subheadline).foregroundStyle(subtle)
             Text(money(value)).font(.title2.bold()).monospacedDigit().foregroundStyle(color)
-                .minimumScaleFactor(0.6).lineLimit(1)
+                .minimumScaleFactor(0.8).lineLimit(2)
+                .accessibilityLabel(spoken(value))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)
@@ -135,7 +164,7 @@ struct StatementSections: View {
             Section(title) {
                 ForEach(lines) { line in
                     VStack(spacing: 6) {
-                        row(line.name, line.amount)
+                        row(line.name, money(line.amount))
                         ProgressView(value: NSDecimalNumber(decimal: line.amount / max(top, 1)).doubleValue)
                             .tint(accent).accessibilityHidden(true)
                     }
@@ -144,8 +173,9 @@ struct StatementSections: View {
         }
     }
 
-    private func row(_ name: String, _ amount: Decimal) -> some View {
-        HStack { Text(name); Spacer(); Text(money(amount)).monospacedDigit() }
+    private func row(_ name: String, _ amount: String) -> some View {
+        HStack { Text(name); Spacer(); Text(amount).monospacedDigit() }
+            .accessibilityElement(children: .combine)
     }
 }
 
@@ -163,7 +193,15 @@ struct ShareStatementSheet: View {
         return Set(Statement.Part.allCases.filter { !off.contains($0.rawValue) })
     }
     private var monthName: String { month.formatted(.dateTime.month(.wide).year().locale(english)) }
-    private var monthEntries: [Entry] { Statement.summary(for: month, entries: store.entries).entries }
+    private var monthEntries: [Entry] {
+        guard let m = Calendar.current.dateInterval(of: .month, for: month) else { return [] }
+        return store.entries.filter { m.start <= $0.date && $0.date < m.end }
+    }
+    /// "ledger-2026-12.csv" for the month on this phone's calendar (the ISO format would use UTC and could name the wrong month).
+    private var fileName: String {
+        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM"
+        return "ledger-\(f.string(from: month)).csv"
+    }
 
     var body: some View {
         NavigationStack {
@@ -177,7 +215,7 @@ struct ShareStatementSheet: View {
                 if asCSV {
                     Section {
                         Text("\(monthEntries.count) entries from \(monthName), one row each. Opens in Numbers, Excel or Google Sheets.")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(subtle)
                     }
                 } else {
                     Section("Include") {
@@ -193,8 +231,7 @@ struct ShareStatementSheet: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     if asCSV {
-                        let name = "ledger-" + month.formatted(.iso8601.year().month()) + ".csv"
-                        ShareLink(item: CSVExport(entries: monthEntries, name: name), preview: SharePreview(name)) { Text("Share") }
+                        ShareLink(item: CSVExport(entries: monthEntries, name: fileName), preview: SharePreview(fileName)) { Text("Share") }
                     } else {
                         ShareLink(item: Statement.text(for: month, entries: store.entries, parts: parts)) { Text("Share") }
                             .disabled(parts.isEmpty)

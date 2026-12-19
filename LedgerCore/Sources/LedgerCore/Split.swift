@@ -40,7 +40,7 @@ public enum Split {
                                       "this", "expense", "kharcha", "bill", "wala", "wali", "wale", "ka", "ki", "ke", "ko",
                                       "ne", "kar", "karo", "do", "de", "hai", "ho", "gaya", "they", "who", "have", "has", "is",
                                       "was", "their", "equally", "ways", "way", "rs", "rupees", "inr", "total", "edit", "update",
-                                      "change", "please", "mera", "mere", "hum", "sab", "in", "on", "for", "to", "from"]
+                                      "change", "please", "mera", "mere", "hum", "sab", "in", "on", "for", "to", "from", "i", "maine", "mainne"]
     static let countRegex = try! Regex(#"(\d+)\s*(people|persons|person|friends|friend|others|guys|log|logo|logon|dost|ways|way|of us)\b"#).ignoresCase()
 
     /// nil when the text isn't a split request (then it's a normal entry).
@@ -50,10 +50,14 @@ public enum Split {
         // "roommate ne wifi ka aadha de diya" has no "split" but is one.
         let halfPaid = words.contains(where: half.contains) && words.contains(where: paid.contains)
         guard words.contains(where: triggers.contains) || halfPaid else { return nil }
+        // "split AC service 600" is the appliance, not a request to share the bill.
+        if lower.contains(#/\bsplit\s+(?:ac|a\.c\.?|aircon)\b/#) && !words.contains(where: ["with", "between", "among"].contains) { return nil }
+        // "I paid", "maine diye": you paid the bill, so the others owe you; it isn't money they put in.
+        let iPaid = lower.contains(#/\b(?:i|maine|mainne|मैंने)\s+(?:already\s+)?(?:[\d,.]+\s+)?(?:paid|pay|diye|diya|gave|de\s+diye)\b/#)
 
         var others = 0, rest = lower
         var contributed: Decimal?
-        if let m = lower.firstMatch(of: contributionRegex),
+        if !iPaid, let m = lower.firstMatch(of: contributionRegex),
            let digits = m.output[1].substring ?? m.output[2].substring {
             contributed = Decimal(string: digits.replacingOccurrences(of: ",", with: ""))
             rest = rest.replacingOccurrences(of: String(m.output[0].substring ?? ""), with: " ")
@@ -81,22 +85,29 @@ public enum Split {
             w.count >= 3 && w.first?.isLetter == true && !triggers.contains(w) && !paid.contains(w) && !people.contains(w)
                 && !filler.contains(w) && !nameSet.contains(w) && !pronouns.contains(w) && !half.contains(w)
         }
+        if iPaid { rest = rest.replacing(#/\b(?:i|maine|mainne)\s+(?:already\s+)?(?:paid|pay|diye|diya|gave)\b/#, with: " ") }
         return SplitRequest(hint: hint, amount: RuleParser.amount(in: rest), names: names,
                             others: max(others, names.count, 1),
-                            alreadyPaid: contributed != nil || words.contains(where: paid.contains), contributed: contributed)
+                            alreadyPaid: !iPaid && (contributed != nil || words.contains(where: paid.contains)), contributed: contributed)
     }
 
-    /// The expense the request points at: same amount, else a word match, else the latest expense.
-    /// nil when an amount is named but no expense has it: then the text is a new bill to add and split.
+    /// The expense the request points at: same amount (and, when the text names one, the same thing), else a word match,
+    /// else the latest expense when nothing was named. nil when the text names an amount or a thing no expense has:
+    /// then it's a new bill to add and split, or nothing to split.
     public static func target(for request: SplitRequest, in entries: [Entry]) -> Entry? {
         let expenses = entries.filter { $0.kind == .expense }.sorted { $0.date > $1.date }
-        if let a = request.amount { return expenses.first { ($0.splitTotal ?? $0.amount) == a } }
-        if let e = expenses.first(where: { e in
+        func named(_ e: Entry) -> Bool {
             let words = (e.raw + " " + e.note + " " + e.category).lowercased()
                 .split(whereSeparator: { !$0.isLetter && !$0.isNumber })
             return request.hint.contains { h in words.contains { $0.hasPrefix(h) } }
-        }) { return e }
-        return expenses.first
+        }
+        if let a = request.amount {
+            let same = expenses.filter { ($0.splitTotal ?? $0.amount) == a }
+            // "split 1200 dinner with Rahul" with an old ₹1,200 outing in the ledger: a new dinner bill.
+            return request.hint.isEmpty ? same.first : same.first(where: named)
+        }
+        if let e = expenses.first(where: named) { return e }
+        return request.hint.isEmpty ? expenses.first : nil
     }
 
     /// Your share replaces the expense amount; each other person gets a "Lent" entry unless they already paid.

@@ -13,16 +13,13 @@ struct AddToLedgerIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
-        if let reason = MessageFilter.ignoreReason(text, sender: sender) {
-            return .result(dialog: "Skipped: this looks like \(reason).")
-        }
         let added = await Store.shared.addFromMessage(text, sender: sender)
         await Store.shared.finishBackup()
         guard let entry = added else {
-            return .result(dialog: "Already added, taken off its purchase as a refund, or empty.")
+            return .result(dialog: "Skipped: \(Store.shared.lastSkip ?? "nothing to add").")
         }
         if entry.needsInput { Alerts.needsInput(entry, buttons: Store.shared.topCategories(2)) }
-        let amount = entry.amount.map(money) ?? "an amount to check"
+        let amount = entry.amount.map { money($0, code: entry.currency) } ?? "an amount to check"
         return .result(dialog: "Added \(amount) · \(entry.category)\(entry.needsInput ? " (needs input)" : "")")
     }
 }

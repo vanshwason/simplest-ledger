@@ -5,15 +5,18 @@ on:
     tags: ['v*']
   workflow_dispatch:
 
+# Read-only by default; only the release job below can write, and only on a version tag.
 permissions:
-  contents: write # attach the IPA to releases
+  contents: read
 
 jobs:
   build:
     runs-on: macos-26
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - name: Show Xcode
         run: xcodebuild -version
       - name: Test parser, statement and CSV
@@ -36,44 +39,10 @@ jobs:
           mkdir Payload
           cp -R build/Build/Products/Release-iphoneos/Ledger.app Payload/
           zip -qry SimplestLedger.ipa Payload
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: SimplestLedger-ipa
           path: SimplestLedger.ipa
-      - name: Attach IPA to the GitHub release (version tags only)
-        if: startsWith(github.ref, 'refs/tags/v')
-        env:
-          GH_TOKEN: ${{ github.token }}
-        # sidestore.json is the SideStore source. Its link always points at the latest release:
-        # https://github.com/<owner>/<repo>/releases/latest/download/sidestore.json
-        run: |
-          python3 - <<'EOF'
-          import json, os, datetime
-          repo, tag = os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_REF_NAME"]
-          raw = f"https://raw.githubusercontent.com/{repo}/main/docs"
-          source = {
-              "name": "Simplest Ledger", "identifier": "app.simple.ledger.source",
-              "sourceURL": f"https://github.com/{repo}/releases/latest/download/sidestore.json",
-              "iconURL": f"{raw}/icon.png", "website": f"https://github.com/{repo}",
-              "apps": [{
-                  "name": "Simplest Ledger", "bundleIdentifier": "app.simple.ledger",
-                  "developerName": repo.split("/")[0], "subtitle": "A private expense tracker. Type it like a message.",
-                  "localizedDescription": "Type what you spent and it's sorted for you. Bank SMS, splits, trips and monthly statements. No account, everything stays on your phone.",
-                  "iconURL": f"{raw}/icon.png", "tintColor": "#00A884",
-                  "screenshots": [f"{raw}/screenshots/{n}.png" for n in ("list", "typing", "sms-entry", "statement")],
-                  "versions": [{
-                      "version": tag.lstrip("v"), "buildVersion": os.environ["GITHUB_RUN_NUMBER"],
-                      "date": datetime.date.today().isoformat(), "minOSVersion": "26.0",
-                      "downloadURL": f"https://github.com/{repo}/releases/download/{tag}/SimplestLedger.ipa",
-                      "size": os.path.getsize("SimplestLedger.ipa"),
-                      "localizedDescription": f"See https://github.com/{repo}/releases/tag/{tag}",
-                  }],
-              }],
-              "news": [],
-          }
-          json.dump(source, open("sidestore.json", "w"), indent=2)
-          EOF
-          gh release upload "$GITHUB_REF_NAME" SimplestLedger.ipa sidestore.json --clobber
       - name: Run in iPhone Simulator, type entries, screenshot
         # Windows can't run the simulator, so this is the "test it here" step. Apple Intelligence is not available here, so it uses the keyword parser.
         run: |
@@ -83,8 +52,15 @@ jobs:
           xcrun simctl boot "$DEVICE" && xcrun simctl bootstatus "$DEVICE" -b
           xcrun simctl install "$DEVICE" simbuild/Build/Products/Debug-iphonesimulator/Ledger.app
           xcrun simctl status_bar "$DEVICE" override --time 9:41 --batteryLevel 100 --batteryState charged --cellularBars 4 --wifiBars 3
+          # The first keyboard shows a swipe-typing tip that would cover the typing screenshot.
+          for KEY in DidShowContinuousPathIntroduction KeyboardDidShowProductivityTutorial DidShowGestureKeyboardIntroduction; do
+            xcrun simctl spawn "$DEVICE" defaults write com.apple.keyboard.preferences $KEY -bool true
+          done
           mkdir -p shots
-          xcrun simctl launch "$DEVICE" app.simple.ledger && sleep 6
+          xcrun simctl launch "$DEVICE" app.simple.ledger -intro && sleep 6
+          xcrun simctl io "$DEVICE" screenshot shots/0-intro.png
+          xcrun simctl terminate "$DEVICE" app.simple.ledger
+          xcrun simctl launch "$DEVICE" app.simple.ledger -no-keyboard && sleep 6
           xcrun simctl io "$DEVICE" screenshot shots/0-empty.png
           xcrun simctl terminate "$DEVICE" app.simple.ledger
           LINES=$(printf '1500 spent on snacks via upi\n5000 rupees lent through credit card to Rahul\nsalary 50000 credited\npaid 300\ngot 2000 back from Rahul\nyesterday 1.5k uber\n1200 spent on outing by credit card')
@@ -97,7 +73,7 @@ jobs:
           xcrun simctl launch "$DEVICE" app.simple.ledger -no-keyboard -add "split the outing with Rahul, Amit and Neha" && sleep 6
           xcrun simctl io "$DEVICE" screenshot shots/4-split.png
           xcrun simctl terminate "$DEVICE" app.simple.ledger
-          xcrun simctl launch "$DEVICE" app.simple.ledger -prefill "dinner 850 with friends via UPI" && sleep 6
+          xcrun simctl launch "$DEVICE" app.simple.ledger -focus -prefill "dinner 850 with friends via UPI" && sleep 6
           xcrun simctl io "$DEVICE" screenshot shots/10-typing.png
           xcrun simctl terminate "$DEVICE" app.simple.ledger
           xcrun simctl launch "$DEVICE" app.simple.ledger -no-keyboard -sms "Rs.640.00 debited from A/c XX4821 on 20-11-26 to VPA blinkit@ybl. UPI Ref 631233445566. -HDFC Bank" && sleep 6
@@ -132,6 +108,9 @@ jobs:
           xcrun simctl boot "$SE" && xcrun simctl bootstatus "$SE" -b
           xcrun simctl install "$SE" simbuild/Build/Products/Debug-iphonesimulator/Ledger.app
           xcrun simctl status_bar "$SE" override --time 9:41 --batteryLevel 100 --batteryState charged
+          for KEY in DidShowContinuousPathIntroduction KeyboardDidShowProductivityTutorial DidShowGestureKeyboardIntroduction; do
+            xcrun simctl spawn "$SE" defaults write com.apple.keyboard.preferences $KEY -bool true
+          done
           xcrun simctl launch "$SE" app.simple.ledger -no-keyboard -add "$(printf '1500 spent on snacks via upi\n5000 rupees lent through credit card to Rahul\nsalary 50000 credited\npaid 300')" && sleep 10
           xcrun simctl io "$SE" screenshot shots/se-1-entries.png
           xcrun simctl terminate "$SE" app.simple.ledger
@@ -141,10 +120,57 @@ jobs:
           xcrun simctl launch "$SE" app.simple.ledger -no-keyboard -edit-first && sleep 6
           xcrun simctl io "$SE" screenshot shots/se-3-edit.png
           xcrun simctl terminate "$SE" app.simple.ledger
-          xcrun simctl launch "$SE" app.simple.ledger -prefill "dinner 850 with friends via UPI" && sleep 6
+          xcrun simctl launch "$SE" app.simple.ledger -focus -prefill "dinner 850 with friends via UPI" && sleep 6
           xcrun simctl io "$SE" screenshot shots/se-4-typing.png
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         if: always()
         with:
           name: simulator-screenshots
           path: shots
+
+  # Runs only after the tests and simulator run pass, so a broken build never reaches SideStore users.
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # attach the IPA to the release
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          name: SimplestLedger-ipa
+      - name: Attach IPA and SideStore source to the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        # sidestore.json is the SideStore source. Its link always points at the latest release:
+        # https://github.com/<owner>/<repo>/releases/latest/download/sidestore.json
+        run: |
+          python3 - <<'EOF'
+          import json, os, datetime, hashlib
+          repo, tag = os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_REF_NAME"]
+          raw = f"https://raw.githubusercontent.com/{repo}/main/docs"
+          source = {
+              "name": "Simplest Ledger", "identifier": "app.simple.ledger.source",
+              "sourceURL": f"https://github.com/{repo}/releases/latest/download/sidestore.json",
+              "iconURL": f"{raw}/icon.png", "website": f"https://github.com/{repo}",
+              "apps": [{
+                  "name": "Simplest Ledger", "bundleIdentifier": "app.simple.ledger",
+                  "developerName": repo.split("/")[0], "subtitle": "A private expense tracker. Type it like a message.",
+                  "localizedDescription": "Type what you spent and it's sorted for you. Bank SMS, splits, trips and monthly statements. No account, everything stays on your phone.",
+                  "iconURL": f"{raw}/icon.png", "tintColor": "#00A884",
+                  "screenshots": [f"{raw}/screenshots/{n}.png" for n in ("list", "typing", "sms-entry", "statement")],
+                  "versions": [{
+                      "version": tag.lstrip("v"), "buildVersion": os.environ["GITHUB_RUN_NUMBER"],
+                      "date": datetime.date.today().isoformat(), "minOSVersion": "26.0",
+                      "downloadURL": f"https://github.com/{repo}/releases/download/{tag}/SimplestLedger.ipa",
+                      "size": os.path.getsize("SimplestLedger.ipa"),
+                      "sha256": hashlib.sha256(open("SimplestLedger.ipa", "rb").read()).hexdigest(),
+                      "localizedDescription": f"See https://github.com/{repo}/releases/tag/{tag}",
+                  }],
+              }],
+              "news": [],
+          }
+          json.dump(source, open("sidestore.json", "w"), indent=2)
+          EOF
+          gh release upload "$GITHUB_REF_NAME" SimplestLedger.ipa sidestore.json --clobber

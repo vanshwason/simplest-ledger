@@ -9,17 +9,47 @@ struct LedgerApp: App {
     @State private var store = Store.shared
     init() { Alerts.listen() }
     var body: some Scene {
-        WindowGroup { ContentView().environment(store) }
+        WindowGroup { ContentView().environment(store).tint(accent) } // one accent everywhere, not system blue
     }
 }
 
 let english = Locale(identifier: "en_IN")
 
-/// Teal accent. Used only on the primary action (Liquid Glass color budget).
-/// Light #008069 is ~5:1 on white; dark #00A884 for dark mode.
+/// Teal accent. Light #008069 is ~5:1 on white; dark #00866A is 4.5:1 both as text on black and under white text.
 let accent = Color(UIColor { $0.userInterfaceStyle == .dark
-    ? UIColor(red: 0, green: 0xA8 / 255, blue: 0x84 / 255, alpha: 1)
+    ? UIColor(red: 0, green: 0x86 / 255, blue: 0x6A / 255, alpha: 1)
     : UIColor(red: 0, green: 0x80 / 255, blue: 0x69 / 255, alpha: 1) })
+
+/// Text colours that pass 4.5:1 in both modes (system green and orange are about 2.2:1 on white).
+let moneyInColor = Color(UIColor { $0.userInterfaceStyle == .dark ? .systemGreen : UIColor(red: 0, green: 0x7A / 255, blue: 0x33 / 255, alpha: 1) })
+let warningColor = Color(UIColor { $0.userInterfaceStyle == .dark ? .systemOrange : UIColor(red: 0xB3 / 255, green: 0x4D / 255, blue: 0, alpha: 1) })
+let dangerColor = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.85, green: 0.2, blue: 0.2, alpha: 1)
+    : UIColor(red: 0.75, green: 0.1, blue: 0.1, alpha: 1) })
+/// Captions: darker than .secondary (3.4:1 over the row fill) so small text stays readable.
+let subtle = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 0.72, alpha: 1) : UIColor(white: 0.36, alpha: 1) })
+
+/// The app's motion, or a short fade with Reduce Motion on.
+func motion() -> Animation { UIAccessibility.isReduceMotionEnabled ? .easeInOut(duration: 0.2) : .snappy }
+
+/// How VoiceOver should say an amount: "1,50,000 Indian rupees" rather than "rupee sign 1 comma 50 comma 000".
+func spoken(_ value: Decimal?, code: String? = nil) -> String {
+    guard let value else { return "amount missing" }
+    return value.formatted(.currency(code: code ?? Currency.current.code).locale(Locale(identifier: "en_IN")).presentation(.fullName))
+}
+
+/// Devanagari text is tagged Hindi so VoiceOver reads it in a Hindi voice.
+func tagged(_ text: String) -> AttributedString {
+    var a = AttributedString(text)
+    if text.unicodeScalars.contains(where: { (0x0900...0x097F).contains($0.value) }) { a.languageIdentifier = "hi" }
+    return a
+}
+
+/// A short message over the input bar; deletes carry Undo.
+struct Toast: Equatable {
+    let id = UUID()
+    var text: String
+    var undo = false
+}
 
 struct ContentView: View {
     @Environment(Store.self) private var store
@@ -40,9 +70,16 @@ struct ContentView: View {
     @State private var photoItem: PhotosPickerItem?
     @State private var editing: Entry?
     @State private var showStatement = false
-    @State private var picker: PickerMode?
-    @State private var existingBackup: URL? // chosen folder already has ledger-backup.csv: ask before using it
+    @State private var showPicker = false
+    @State private var pickerMode = PickerMode.csv // kept after the picker closes, so its result goes to the right place
+    @State private var existingBackup: URL? // chosen folder already has a backup: ask before using it
     @State private var splitting: PendingSplit?
+    @State private var splitQueue: [PendingSplit] = [] // a second split line waits for the first sheet to close
+    @State private var toast: Toast?
+    @State private var suggestion: (didYouMean: String?, chips: [String]) = (nil, [])
+    @AppStorage("onboarded") private var onboarded = false
+    @State private var showIntro = false
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var editMode: EditMode = .inactive
     @State private var selection = Set<UUID>()
     @State private var confirmDelete = false
@@ -54,7 +91,7 @@ struct ContentView: View {
     @Namespace private var zoom
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    enum PickerMode: Identifiable { case csv, folder; var id: Self { self } }
+    enum PickerMode { case csv, folder }
     enum Filter { case all, needsInput, trip }
 
     /// One motion style for the whole app: short and springy, or a plain fade with Reduce Motion on.
@@ -67,20 +104,39 @@ struct ContentView: View {
     }
 
     private var shown: [Entry] {
-        store.entries.filter { e in
+        // "540" or "₹5,40" also finds the amount as stored (540), not only as shown.
+        let digits = search.filter { $0.isNumber || $0 == "." }
+        let onlyAmount = !digits.isEmpty && search.allSatisfy { $0.isNumber || ".,₹ ".contains($0) }
+        return store.entries.filter { e in
             let inFilter = switch filter {
             case .all: true
             case .needsInput: e.needsInput
             case .trip: e.trip != nil && e.trip == store.activeTrip
             }
-            return inFilter && (search.isEmpty
-                || [e.raw, e.category, e.person, e.method, e.note, e.trip ?? ""].contains { $0.localizedCaseInsensitiveContains(search) })
+            guard inFilter, !search.isEmpty else { return inFilter }
+            if onlyAmount, let a = e.amount, "\(a)".hasPrefix(digits) { return true }
+            return [e.raw, e.category, e.person, e.method, e.note, e.trip ?? "", e.amount.map { money($0, code: e.currency) } ?? "",
+                    e.date.formatted(.dateTime.day().month().year().locale(english))]
+                .contains { $0.localizedCaseInsensitiveContains(search) }
         }
     }
 
     private func startTrip(_ name: String) {
         let clean = name.trimmingCharacters(in: .whitespaces)
-        animate { store.activeTrip = clean.isEmpty ? "Trip" : clean; filter = .trip }
+        // A trip name used before gets the month added, so two Goa trips don't merge.
+        let unique = Trip.uniqueName(clean.isEmpty ? "Trip" : clean, existing: Set(store.entries.compactMap(\.trip)))
+        animate { store.activeTrip = unique; filter = .trip }
+    }
+
+    private func show(_ text: String, undo: Bool = false) {
+        animate { toast = Toast(text: text, undo: undo) }
+        AccessibilityNotification.Announcement(text).post()
+    }
+
+    private func delete(_ ids: [UUID]) {
+        animate { store.delete(ids: ids) }
+        deleted += 1
+        show(ids.count == 1 ? "Deleted" : "Deleted \(ids.count) entries", undo: true)
     }
 
     private func endTrip() { animate { store.activeTrip = nil; if filter == .trip { filter = .all } } }
@@ -89,11 +145,11 @@ struct ContentView: View {
     @ViewBuilder private var tripBanner: some View {
         if let trip = store.activeTrip {
             HStack {
-                Text("🧳").font(.title3)
+                Text("🧳").font(.title3).accessibilityHidden(true)
                 VStack(alignment: .leading) {
                     Text(trip).font(.headline)
                     Text("\(money(store.entries.spent(onTrip: trip))) spent · new entries go here")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.caption).foregroundStyle(subtle)
                         .contentTransition(.numericText())
                 }
                 Spacer()
@@ -107,12 +163,7 @@ struct ContentView: View {
     private var content: some View {
             List(selection: $selection) {
                 tripBanner
-                Picker("Show", selection: $filter.animation(reduceMotion ? .easeInOut(duration: 0.2) : .snappy)) {
-                    Text("All").tag(Filter.all)
-                    Text("Needs input (\(store.entries.filter(\.needsInput).count))").tag(Filter.needsInput)
-                    if store.activeTrip != nil { Text("🧳 Trip").tag(Filter.trip) }
-                }
-                .pickerStyle(.segmented)
+                filterPicker
                 .listRowBackground(Color.clear)
 
                 // Sent lines waiting to be understood; newest on top, each becomes its entry in place.
@@ -135,26 +186,27 @@ struct ContentView: View {
                             }
                             Menu {
                                 ForEach(RuleParser.categoryNames, id: \.self) { name in
-                                    Button("\(RuleParser.emoji(for: name)) \(name)") {
-                                        var changed = e; changed.category = name
-                                        changed.question = changed.missingInfo(checkCategory: false)
-                                        animate { store.update(changed) }
-                                    }
+                                    // setCategory keeps a refund's "which purchase?" question.
+                                    Button("\(RuleParser.emoji(for: name)) \(name)") { animate { store.setCategory(e.id, to: name) } }
                                 }
                             } label: { Label("Category", systemImage: "tag") }
                             if e.kind == .expense {
-                                Button { splitting = PendingSplit(request: SplitRequest(), target: e) } label: {
+                                Button { enqueue(PendingSplit(request: SplitRequest(), target: e)) } label: {
                                     Label("Split…", systemImage: "person.2")
                                 }
                             }
-                            Button { UIPasteboard.general.string = e.raw } label: { Label("Copy Text", systemImage: "doc.on.doc") }
-                            Button(role: .destructive) { animate { store.delete(ids: [e.id]) }; deleted += 1 } label: {
+                            // This phone only, cleared after 2 minutes: bank texts shouldn't sync to other devices' clipboards.
+                            Button {
+                                UIPasteboard.general.setItems([[UTType.plainText.identifier: e.raw]],
+                                                              options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(120)])
+                            } label: { Label("Copy Text", systemImage: "doc.on.doc") }
+                            Button(role: .destructive) { delete([e.id]) } label: {
                                 Label("Delete", systemImage: "trash")
                             }
                         }
                 }
                 // Swipe-to-delete off while selecting, so rows show only the checkmark.
-                .onDelete(perform: editMode.isEditing ? nil : { offsets in store.delete(ids: offsets.map { shown[$0].id }) })
+                .onDelete(perform: editMode.isEditing ? nil : { offsets in delete(offsets.map { shown[$0].id }) })
 
                 // A row, not an overlay: an overlay centers on the screen and slides onto the filter when the keyboard opens.
                 if store.entries.isEmpty && queue.isEmpty && scanning == nil {
@@ -163,6 +215,16 @@ struct ContentView: View {
                         .listRowBackground(Color.clear)
                         .selectionDisabled()
                         .transition(.opacity)
+                } else if shown.isEmpty && queue.isEmpty && scanning == nil {
+                    Group {
+                        if !search.isEmpty { ContentUnavailableView.search(text: search) }
+                        else if filter == .needsInput { ContentUnavailableView("Nothing to check", systemImage: "checkmark.circle",
+                                                                               description: Text("Every entry has what it needs.")) }
+                        else { ContentUnavailableView("Nothing on this trip yet", systemImage: "suitcase",
+                                                     description: Text("What you add now goes here.")) }
+                    }
+                    .listRowBackground(Color.clear)
+                    .selectionDisabled()
                 }
             }
             .id(store.currency) // amounts read the currency directly, so redraw them when it changes
@@ -179,11 +241,27 @@ struct ContentView: View {
                     if editMode.isEditing { deleteBar.transition(barTransition) } else { inputBar.transition(barTransition) }
                 }
             }
-            .onAppear { inputFocused = !ProcessInfo.processInfo.arguments.contains("-no-keyboard") } // CI screenshots
+            // No focus at launch: the keyboard would cover the ledger. Tap the box to type.
             .onChange(of: input) { if !input.isEmpty { notice = nil } } // typing replaces the fix-it hint
-            .onChange(of: showStatement || editing != nil || picker != nil || splitting != nil || editMode.isEditing
+            // Suggestions are worked out once typing pauses, not on every keystroke.
+            .task(id: input) {
+                try? await Task.sleep(for: .milliseconds(150))
+                guard !Task.isCancelled else { return }
+                suggestion = Suggest.forInput(input, entries: store.entries, activeTrip: store.activeTrip)
+            }
+            .onChange(of: showStatement || editing != nil || showPicker || splitting != nil || editMode.isEditing
                       || showSMS || showHelp) { _, open in
                 if open { inputFocused = false }
+            }
+            // A second split line opens its sheet once the first is done.
+            .onChange(of: splitting == nil) { _, closed in
+                guard closed, !splitQueue.isEmpty else { return }
+                Task { try? await Task.sleep(for: .milliseconds(400)); splitting = splitQueue.removeFirst() }
+            }
+            .task(id: toast?.id) {
+                guard toast != nil else { return }
+                try? await Task.sleep(for: .seconds(5))
+                if !Task.isCancelled { animate { toast = nil } }
             }
             .navigationTitle("Ledger")
             .toolbar {
@@ -206,8 +284,11 @@ struct ContentView: View {
                 }
             }
             .sheet(item: $editing) { EditView(entry: $0).navigationTransition(.zoom(sourceID: $0.id, in: zoom)) }
-            .sheet(isPresented: $showStatement) { StatementView() }
+            .sheet(isPresented: $showStatement) { StatementView { animate { filter = .needsInput } } }
             .sheet(item: $splitting) { SplitSheet(pending: $0) }
+            .fullScreenCover(isPresented: $showIntro) {
+                IntroView { setUpSMS in onboarded = true; showIntro = false; if setUpSMS { showSMS = true } }
+            }
             .fullScreenCover(isPresented: $showScanner) {
                 DocumentScanner { images in showScanner = false; readReceipt(images) }.ignoresSafeArea()
             }
@@ -217,6 +298,9 @@ struct ContentView: View {
                 Task {
                     if let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data)?.cgImage {
                         readReceipt([image])
+                    } else {
+                        notice = "Couldn't open that picture. Try another, or type the amount."
+                        noticeChips = []
                     }
                     photoItem = nil
                 }
@@ -228,17 +312,19 @@ struct ContentView: View {
             content
             .sheet(isPresented: $showSMS) { SMSSetupSheet() }
             .sheet(isPresented: $showHelp) { HelpSheet { input = $0; notice = nil; showHelp = false; inputFocused = true } }
-            .fileImporter(isPresented: Binding(get: { picker != nil }, set: { if !$0 { picker = nil } }),
-                          allowedContentTypes: picker == .folder ? [.folder] : [.commaSeparatedText, .plainText]) { result in
-                let mode = picker
+            .fileImporter(isPresented: $showPicker,
+                          allowedContentTypes: pickerMode == .folder ? [.folder] : [.commaSeparatedText, .plainText]) { result in
                 guard case .success(let url) = result else { return }
-                if mode == .folder {
-                    if store.hasBackup(in: url) { existingBackup = url } else { store.setBackupFolder(url) }
+                if pickerMode == .folder {
+                    if store.existingBackup(in: url) != nil { existingBackup = url } else { store.setBackupFolder(url) }
                     return
                 }
                 let ok = url.startAccessingSecurityScopedResource()
                 defer { if ok { url.stopAccessingSecurityScopedResource() } }
-                do { try store.importCSV(String(contentsOf: url, encoding: .utf8)) } catch {
+                do {
+                    let r = try store.importCSV(String(contentsOf: url, encoding: .utf8))
+                    show("Imported \(r.added) \(r.added == 1 ? "entry" : "entries")" + (r.kept > 0 ? ", \(r.kept) already here left as they are" : ""))
+                } catch {
                     store.error = error.localizedDescription
                 }
             }
@@ -248,7 +334,10 @@ struct ContentView: View {
                 Button("Import It") { store.setBackupFolder(url, importExisting: true) }
                 Button("Keep It, Save a New File Beside It") { store.setBackupFolder(url) }
                 Button("Cancel", role: .cancel) {}
-            } message: { _ in Text("Import adds its entries to this phone. Nothing is overwritten either way.") }
+            } message: { _ in
+                Text("Import adds the entries this phone doesn't have; entries already here stay as they are. The old backup file isn't changed either way.")
+            }
+            .onChange(of: store.importResult) { _, text in if let text { show(text); store.importResult = nil } }
             .alert("Start a Trip", isPresented: $askTripName) {
                 TextField("Where? e.g. Goa", text: $tripName)
                 Button("Start") { startTrip(tripName) }
@@ -257,35 +346,63 @@ struct ContentView: View {
             .alert("Problem", isPresented: Binding(get: { store.error != nil }, set: { if !$0 { store.error = nil } })) {
                 Button("OK") {}
             } message: { Text(store.error ?? "") }
-            // ledger://add?text=... lets the iOS Shortcut (and WhatsApp's Share menu) send text straight in.
+            // ledger://add?text=... (a Shortcut, WhatsApp's Share menu) only fills the box: any app or web page can open
+            // a link, so nothing is added until you tap send.
             .onOpenURL { url in
                 guard url.host() == "add",
                       let text = URLComponents(url: url, resolvingAgainstBaseURL: false)?
                         .queryItems?.first(where: { $0.name == "text" })?.value else { return }
-                input = text; add()
+                input = String(text.prefix(2000)); notice = "From a link. Check it, then tap ↑ to add."; noticeChips = []
+                inputFocused = true
             }
-            // A tapped "needs input" notification opens that entry.
+            // A tapped "needs input" notification opens that entry, closing whatever sheet was open first.
             .onChange(of: store.openEntry, initial: true) { _, id in
                 guard let id, let e = store.entries.first(where: { $0.id == id }) else { return }
-                store.openEntry = nil; editing = e
+                store.openEntry = nil
+                let busy = showStatement || splitting != nil || showSMS || showHelp || editing != nil || showIntro
+                showStatement = false; splitting = nil; showSMS = false; showHelp = false; editing = nil; showIntro = false
+                if busy { Task { try? await Task.sleep(for: .milliseconds(500)); editing = e } } else { editing = e }
             }
-            // Test hook for the CI simulator run: `-add "line1\nline2"` and `-statement`.
             .task {
                 if store.lastMessageAt != nil { Alerts.ask() } // SMS users from before alerts existed
                 Alerts.setButtons(store.topCategories(2))
+                if !onboarded {
+                    if store.entries.isEmpty { showIntro = true } else { onboarded = true } // existing users skip it
+                }
+                #if DEBUG
                 await runTestHooks()
+                #endif
             }
         }
     }
 
+    #if DEBUG
+    /// CI simulator screenshots: `-add "line1\nline2"`, `-statement`, `-sms "…"`. Debug builds only.
     private func runTestHooks() async {
         let args = ProcessInfo.processInfo.arguments
+        if args.count > 1 && !args.contains("-intro") { showIntro = false; onboarded = true }
+        if args.contains("-focus") { inputFocused = true }
         if let i = args.firstIndex(of: "-add"), i + 1 < args.count { input = args[i + 1]; add() }
         showStatement = args.contains("-statement")
         showSMS = args.contains("-sms-setup")
         if args.contains("-edit-first") { editing = store.entries.first(where: \.needsInput) ?? store.entries.first }
         if let i = args.firstIndex(of: "-sms"), i + 1 < args.count { _ = await store.addFromMessage(args[i + 1]) }
         if let i = args.firstIndex(of: "-prefill"), i + 1 < args.count { input = args[i + 1] }
+    }
+    #endif
+
+    private func enqueue(_ split: PendingSplit) {
+        if splitting == nil { splitting = split } else { splitQueue.append(split) }
+    }
+
+    /// Segmented when it fits; a menu at the largest text sizes, where three segments would cut off.
+    @ViewBuilder private var filterPicker: some View {
+        let picker = Picker("Show", selection: $filter.animation(reduceMotion ? .easeInOut(duration: 0.2) : .snappy)) {
+            Text("All").tag(Filter.all)
+            Text("Needs input (\(store.needsInputCount))").tag(Filter.needsInput)
+            if store.activeTrip != nil { Text("Trip").tag(Filter.trip) }
+        }
+        if typeSize.isAccessibilitySize { picker.pickerStyle(.menu) } else { picker.pickerStyle(.segmented) }
     }
 
     private var moreMenu: some View {
@@ -301,9 +418,14 @@ struct ContentView: View {
             ShareLink(item: CSVExport(entries: store.entries), preview: SharePreview("ledger.csv")) {
                 Label("Export CSV", systemImage: "square.and.arrow.up")
             }
-            Button { picker = .csv } label: { Label("Import CSV", systemImage: "square.and.arrow.down") }
-            Button { picker = .folder } label: {
-                Label(store.backupFolderName.map { "Backup folder: \($0)" } ?? "Choose backup folder", systemImage: "externaldrive")
+            Button { pickerMode = .csv; showPicker = true } label: { Label("Import CSV", systemImage: "square.and.arrow.down") }
+            Button { pickerMode = .folder; showPicker = true } label: {
+                Label(store.backupFolderName.map { "Backup folder: \($0)" } ?? "Choose backup folder",
+                      systemImage: store.backupProblem == nil ? "externaldrive" : "exclamationmark.triangle")
+                if let problem = store.backupProblem { Text(problem) }
+            }
+            if store.backupFolderName != nil {
+                Button(role: .destructive) { store.stopBackup() } label: { Label("Stop Backing Up", systemImage: "externaldrive.badge.xmark") }
             }
             currencyPicker
         } label: { Image(systemName: "ellipsis.circle") }
@@ -313,29 +435,52 @@ struct ContentView: View {
         let codes: [String] = Currency.common.contains(store.currency) ? Currency.common : [store.currency] + Currency.common
         return Picker(selection: Binding(get: { store.currency }, set: { store.currency = $0 })) {
             ForEach(codes, id: \.self) { code in Text("\(Currency(code: code).symbol)  \(code)").tag(code) }
-        } label: { Label("Currency: \(store.currency)", systemImage: "banknote") }
+        } label: {
+            Label("Currency: \(store.currency)", systemImage: "banknote")
+            Text("For new entries. Saved amounts keep their currency.")
+        }
         .pickerStyle(.menu)
     }
 
     /// The app's one custom glass surface: a floating input bar with the view's single prominent action.
     private var inputBar: some View {
-        let suggestion = Suggest.forInput(input, entries: store.entries, activeTrip: store.activeTrip)
-        let chips = notice != nil ? noticeChips : (inputFocused ? suggestion.chips : [])
-        let label = notice ?? suggestion.didYouMean
+        let chips = notice != nil ? noticeChips : (inputFocused && !input.isEmpty ? suggestion.chips : [])
+        let label = notice ?? (input.isEmpty ? nil : suggestion.didYouMean)
         return GlassEffectContainer(spacing: 8) {
           VStack(alignment: .leading, spacing: 8) {
+            if let toast {
+                HStack(spacing: 12) {
+                    Text(toast.text).font(.footnote.weight(.medium))
+                    if toast.undo {
+                        Button("Undo") { animate { store.undoDelete(); self.toast = nil } }.bold()
+                            .frame(minWidth: 44, minHeight: 44)
+                    }
+                }
+                .padding(.horizontal, 14)
+                .frame(minHeight: 44)
+                .glassEffect(.regular.tint(Color(.systemBackground).opacity(0.7)), in: .capsule)
+                .transition(.opacity)
+            }
             if let label {
-                Text(label).font(.footnote.weight(.medium))
-                    .padding(.horizontal, 12).padding(.vertical, 6)
-                    .glassEffect(.regular, in: .capsule)
-                    .transition(.opacity)
+                HStack(spacing: 6) {
+                    Text(label).font(.footnote.weight(.medium))
+                    if notice != nil {
+                        Button { animate { notice = nil; noticeChips = [] } } label: { Image(systemName: "xmark").font(.footnote.bold()) }
+                            .frame(minWidth: 44, minHeight: 44)
+                            .accessibilityLabel("Dismiss")
+                    }
+                }
+                .padding(.leading, 12).padding(.trailing, notice == nil ? 12 : 0).padding(.vertical, notice == nil ? 6 : 0)
+                .glassEffect(.regular.tint(Color(.systemBackground).opacity(0.7)), in: .capsule) // readable over busy rows
+                .transition(.opacity)
+                .onAppear { if let notice { AccessibilityNotification.Announcement(notice).post() } }
             }
             if !chips.isEmpty { // tap to fill the box; you still send it yourself
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         ForEach(chips, id: \.self) { chip in
-                            Button(chip) { input = chip; notice = nil; inputFocused = true }
-                                .buttonStyle(.glass).controlSize(.small)
+                            Button { input = chip; notice = nil; inputFocused = true } label: { Text(chip).frame(minHeight: 30) }
+                                .buttonStyle(.glass) // about 44pt tall with the glass padding
                         }
                     }
                 }
@@ -343,7 +488,7 @@ struct ContentView: View {
             }
             HStack(alignment: .bottom, spacing: 8) {
                 HStack(alignment: .bottom, spacing: 4) {
-                    TextField("e.g. 1500 spent on snacks", text: $input, axis: .vertical)
+                    TextField("New entry", text: $input, prompt: Text("e.g. 1500 spent on snacks").foregroundStyle(subtle), axis: .vertical)
                         .lineLimit(1...6)
                         .focused($inputFocused)
                         .padding(.vertical, 12)
@@ -353,7 +498,7 @@ struct ContentView: View {
                         }
                         Button { showPhotos = true } label: { Label("Choose Photo or Screenshot", systemImage: "photo") }
                     } label: {
-                        Image(systemName: "doc.viewfinder").font(.title3).foregroundStyle(.secondary)
+                        Image(systemName: "doc.viewfinder").font(.title3).foregroundStyle(subtle)
                             .frame(width: 44, height: 44)
                     }
                     .accessibilityLabel("Scan receipt")
@@ -385,17 +530,18 @@ struct ContentView: View {
                 .bold().frame(maxWidth: .infinity)
         }
         .buttonStyle(.glassProminent)
-        .tint(.red)
+        .tint(dangerColor) // white on system red is 3.7:1
         .controlSize(.large)
         .disabled(selection.isEmpty)
         .padding(.horizontal).padding(.bottom, 8)
-        .confirmationDialog("Delete \(selection.count) \(selection.count == 1 ? "entry" : "entries")? This can't be undone.",
+        .confirmationDialog("Delete \(selection.count) \(selection.count == 1 ? "entry" : "entries")?",
                             isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive) {
-                animate { store.delete(ids: Array(selection)); selection = []; editMode = .inactive }
-                deleted += 1
+                let ids = Array(selection)
+                animate { selection = []; editMode = .inactive }
+                delete(ids)
             }
-        }
+        } message: { Text("You can undo for a few seconds.") }
     }
 
     /// Reads the receipt on-device and puts a sentence in the box for you to check, then tap ↑.
@@ -435,7 +581,12 @@ struct ContentView: View {
                     queue.removeAll { $0.id == next.id }
                     if let entry { store.add(entry) }
                 }
-                if let entry { if entry.needsInput { flagged += 1 } else { added += 1 } }
+                if let entry {
+                    if entry.needsInput { flagged += 1 } else { added += 1 }
+                    let what = [entry.amount.map { money($0, code: entry.currency) } ?? "", entry.category]
+                        .filter { !$0.isEmpty }.joined(separator: " · ")
+                    show(entry.needsInput ? "Added \(what). \(entry.question)" : "Added \(what)")
+                }
             }
             working = false
         }
@@ -451,7 +602,10 @@ struct ContentView: View {
         // "delete all test entries" only selects; you confirm with the Delete button.
         if let request = DeleteCommand.parse(line) {
             let ids = DeleteCommand.matches(request, in: store.entries)
-            if ids.isEmpty {
+            if request.unsupported {
+                notice = "Deleting “all except …” isn't supported. Tap Select Entries in the … menu and pick them."
+                noticeChips = []
+            } else if ids.isEmpty {
                 notice = "No entries match “\(line)”. Try one of these:"
                 noticeChips = Suggest.fixes(forFailed: line, entries: store.entries)
             } else {
@@ -459,13 +613,21 @@ struct ContentView: View {
             }
             return nil
         }
-        guard let request = Split.parse(line) else { return await SmartParser.parse(line) }
+        guard let request = Split.parse(line) else {
+            var entry = await SmartParser.parse(line)
+            // A typed refund ("amazon refunded 499") waits for you to pick its purchase, like an SMS one.
+            if Refund.isRefund(entry), !store.prepareRefund(&entry) {
+                notice = "That refund was already taken off its purchase."; noticeChips = []
+                return nil
+            }
+            return entry
+        }
         // A split line edits an earlier expense, or adds the bill first when it names a new amount.
         if let target = Split.target(for: request, in: store.entries) {
             if ProcessInfo.processInfo.arguments.contains("-auto-split") { // CI screenshot of the result
                 animate { store.applySplit(request, to: target) }
             } else {
-                splitting = PendingSplit(request: request, target: target)
+                enqueue(PendingSplit(request: request, target: target))
             }
         } else if request.amount != nil {
             var bill = await SmartParser.parse(line)
@@ -473,7 +635,7 @@ struct ContentView: View {
             if bill.category == "Loan" { bill.category = "Other" }
             bill.question = bill.missingInfo()
             // Saved only if you tap Split (applySplit adds it); Cancel leaves no stray entry.
-            splitting = PendingSplit(request: request, target: bill)
+            enqueue(PendingSplit(request: request, target: bill))
         } else {
             notice = "There's no expense to split yet. Try one of these:"
             noticeChips = Suggest.fixes(forFailed: line, entries: store.entries)
@@ -490,17 +652,18 @@ struct QueuedLine: Identifiable {
 /// Placeholder row while a line (or a scanned receipt) is being understood.
 struct ReadingRow: View {
     let text: String
+    @ScaledMetric(relativeTo: .title3) private var icon = 40
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             ProgressView()
-                .frame(width: 40, height: 40)
+                .frame(width: icon, height: icon)
                 .background(.fill.tertiary, in: .rect(cornerRadius: 10))
             VStack(alignment: .leading, spacing: 3) {
-                Text("Reading…").font(.headline).foregroundStyle(.secondary)
+                Text("Reading…").font(.headline).foregroundStyle(subtle)
                     .phaseAnimator(reduceMotion ? [1.0] : [0.45, 1.0]) { view, opacity in view.opacity(opacity) }
                     animation: { _ in .easeInOut(duration: 0.8) }
-                Text(text).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text(text).font(.caption).foregroundStyle(subtle).lineLimit(2)
             }
             Spacer(minLength: 0)
         }
@@ -517,37 +680,64 @@ struct PendingSplit: Identifiable {
 
 struct EntryRow: View {
     let entry: Entry
+    @ScaledMetric(relativeTo: .title3) private var icon = 40
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    /// For SMS: who was paid ("To Blinkit"), not the bank's opening words.
+    private var text: String {
+        entry.source == "sms" ? (Shop.payee(entry.raw).map { "To \($0)" } ?? entry.displayText) : entry.displayText
+    }
+
+    /// What the details line shows, and what VoiceOver says instead of the emoji.
+    private var details: [(shown: String, spoken: String)] {
+        [(entry.source == "sms" ? "📩 SMS" : "", "from SMS"), (entry.category, entry.category), (entry.method, entry.method),
+         (entry.trip.map { "🧳 \($0)" } ?? "", entry.trip.map { "trip \($0)" } ?? ""),
+         (entry.date.formatted(.dateTime.day().month().year().locale(english)), entry.date.formatted(date: .long, time: .omitted))]
+            .filter { !$0.shown.isEmpty }
+    }
+
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
         Text(RuleParser.emoji(for: entry.category)) // category icon; the category name is in the text below
             .font(.title3)
-            .frame(width: 40, height: 40)
+            .frame(width: icon, height: icon)
             .background(.fill.tertiary, in: .rect(cornerRadius: 10))
             .accessibilityHidden(true)
         VStack(alignment: .leading, spacing: 3) {
-            HStack {
+            // Side by side normally; stacked at the largest text sizes so neither part is cut off.
+            let header = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout())
+            header {
                 Text(entry.kind.label + (entry.person.isEmpty ? "" : " · \(entry.person)")).font(.headline)
-                Spacer()
+                if !typeSize.isAccessibilitySize { Spacer() }
                 // "+" marks money in; system green text on white is ~2.2:1, below the 3:1 bold minimum.
-                Text((entry.kind.isIn ? "+" : "") + (entry.amount.map(money) ?? "?")).font(.headline.monospacedDigit())
+                Text((entry.kind.isIn ? "+" : "") + (entry.amount.map { money($0, code: entry.currency) } ?? "?"))
+                    .font(.headline.monospacedDigit())
                     .contentTransition(.numericText()) // e.g. ₹1,200 rolls down to ₹300 after a split
+                    .accessibilityLabel((entry.kind.isIn ? "received " : "") + spoken(entry.amount, code: entry.currency))
             }
-            Text([entry.source == "sms" ? "📩 SMS" : "", entry.category, entry.method, entry.trip.map { "🧳 \($0)" } ?? "",
-                  entry.date.formatted(.dateTime.day().month().year().locale(english))]
-                .filter { !$0.isEmpty }.joined(separator: " · "))
-                .font(.caption).foregroundStyle(.secondary)
-            Text(entry.displayText).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            Text(details.map(\.shown).joined(separator: " · "))
+                .font(.caption).foregroundStyle(subtle)
+                .accessibilityLabel(details.map(\.spoken).joined(separator: ", "))
+            Text(tagged(text)).font(.caption).foregroundStyle(subtle).lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
+            if let total = entry.splitTotal {
+                Text("Your share of \(money(total, code: entry.currency))").font(.caption).foregroundStyle(subtle)
+            }
             if let back = entry.refunded, back > 0 {
-                Text("↩︎ \(money(back)) refunded of \(money(back + (entry.amount ?? 0)))").font(.caption).foregroundStyle(.secondary)
+                Text("↩︎ \(money(back, code: entry.currency)) refunded of \(money(back + (entry.amount ?? 0), code: entry.currency))")
+                    .font(.caption).foregroundStyle(subtle)
+                    .accessibilityLabel("\(spoken(back, code: entry.currency)) refunded")
             }
             if entry.needsInput {
                 Label { Text(entry.question) } icon: {
-                    Image(systemName: "questionmark.circle.fill").foregroundStyle(.orange)
+                    Image(systemName: "questionmark.circle.fill").foregroundStyle(warningColor)
                 }.font(.caption.weight(.medium))
                 .transition(.opacity.combined(with: .move(edge: .top)))
+                .accessibilityLabel("Needs input: \(entry.question)")
             }
         }
+        .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] } // separator starts under the text on every row
         }
+        .accessibilityElement(children: .combine) // one stop per entry, in lists and sheets alike
     }
 }
 
@@ -559,12 +749,21 @@ struct StatementView: View {
     @State private var sharing = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var summary: Statement.Summary { Statement.summary(for: month, entries: store.entries) }
+    /// Worked out when the month or the entries change, not on every redraw.
+    @State private var summary = Statement.Summary()
+    private let openNeedsInput: () -> Void
+
+    init(openNeedsInput: @escaping () -> Void = {}) { self.openNeedsInput = openNeedsInput }
+
+    private var isThisMonth: Bool { Calendar.current.isDate(month, equalTo: Date(), toGranularity: .month) }
 
     var body: some View {
         NavigationStack {
             List {
-                StatementSections(s: summary)
+                StatementSections(s: summary, openNeedsInput: { dismiss(); openNeedsInput() })
+            }
+            .task(id: "\(month.timeIntervalSince1970)-\(store.version)") {
+                summary = Statement.summary(for: month, entries: store.entries)
             }
             .id(month) // a new month pushes in from the side you tapped
             .transition(reduceMotion ? .opacity : .push(from: forward ? .trailing : .leading))
@@ -573,14 +772,15 @@ struct StatementView: View {
             .navigationBarTitleDisplayMode(.inline)
             .sheet(isPresented: $sharing) { ShareStatementSheet(month: month).presentationDetents([.medium, .large]) }
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
-                ToolbarItem(placement: .primaryAction) {
+                ToolbarItem(placement: .topBarLeading) {
                     Button { sharing = true } label: { Label("Share", systemImage: "square.and.arrow.up") }
                 }
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } // on the right, as on every sheet
                 ToolbarItemGroup(placement: .bottomBar) {
                     Button { shift(-1) } label: { Label("Previous month", systemImage: "chevron.left") }
                     Spacer()
                     Button { shift(1) } label: { Label("Next month", systemImage: "chevron.right") }
+                        .disabled(isThisMonth) // months that haven't happened are empty
                 }
             }
         }
