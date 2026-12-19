@@ -93,7 +93,7 @@ struct StatementSections: View {
                                     .font(.caption).foregroundStyle(subtle)
                             }
                             Spacer()
-                            Text(e.amount.map(money) ?? "?").monospacedDigit().accessibilityLabel(spoken(e.amount))
+                            Text(e.amount.map { money($0) } ?? "?").monospacedDigit().accessibilityLabel(spoken(e.amount))
                         }
                         .accessibilityElement(children: .combine)
                     }

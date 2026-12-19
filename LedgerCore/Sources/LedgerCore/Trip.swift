@@ -37,7 +37,7 @@ public enum TripCommand: Equatable, Sendable {
 public extension Collection where Element == Entry {
     /// What you spent on a trip (your shares only; money lent to friends isn't your cost), optionally only inside a period.
     func spent(onTrip trip: String, in period: DateInterval? = nil) -> Decimal {
-        filter { $0.trip == trip && $0.kind == .expense && (period.map { p in p.start <= $0.date && $0.date < p.end } ?? true) }
+        filter { e in e.trip == trip && e.kind == .expense && (period.map { p in p.start <= e.date && e.date < p.end } ?? true) }
             .compactMap(\.amount).reduce(0, +)
     }
 }

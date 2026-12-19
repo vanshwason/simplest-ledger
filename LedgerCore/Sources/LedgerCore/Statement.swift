@@ -8,6 +8,7 @@ public enum Statement {
 
     /// One month, ready for the statement screen and for the shared text.
     public struct Summary {
+        public init() {}
         public var month = "", previousMonth = ""
         public var spent: Decimal = 0, previousSpent: Decimal = 0
         public var moneyIn: Decimal = 0, moneyOut: Decimal = 0
@@ -162,7 +163,7 @@ public enum Statement {
         lines += ["", "ENTRIES"]
         for e in s.entries {
             let details = [e.category, e.method, e.person].filter { !$0.isEmpty }.joined(separator: ", ")
-            lines.append("  \(fmt.string(from: e.date))  \(pad(e.kind.label, 10))\(pad(e.amount.map(money) ?? "?", 11))\(details)")
+            lines.append("  \(fmt.string(from: e.date))  \(pad(e.kind.label, 10))\(pad(e.amount.map { money($0) } ?? "?", 11))\(details)")
         }
         return lines.joined(separator: "\n")
     }

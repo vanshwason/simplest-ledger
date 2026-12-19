@@ -715,9 +715,9 @@ struct EntryRow: View {
                     .contentTransition(.numericText()) // e.g. ₹1,200 rolls down to ₹300 after a split
                     .accessibilityLabel((entry.kind.isIn ? "received " : "") + spoken(entry.amount, code: entry.currency))
             }
-            Text(details.map(\.shown).joined(separator: " · "))
+            Text(details.map { $0.shown }.joined(separator: " · "))
                 .font(.caption).foregroundStyle(subtle)
-                .accessibilityLabel(details.map(\.spoken).joined(separator: ", "))
+                .accessibilityLabel(details.map { $0.spoken }.joined(separator: ", "))
             Text(tagged(text)).font(.caption).foregroundStyle(subtle).lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
             if let total = entry.splitTotal {
                 Text("Your share of \(money(total, code: entry.currency))").font(.caption).foregroundStyle(subtle)
