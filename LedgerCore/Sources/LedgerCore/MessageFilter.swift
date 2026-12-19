@@ -67,7 +67,8 @@ public enum MessageFilter {
         if !w.isDisjoint(with: failWords) && w.isDisjoint(with: refundWords) { return "a failed payment" }
         if any(["insufficient"]) && !done { return "a failed payment" }
         if !done {
-            if any(["will be", "scheduled", "pre-debit", "e-mandate", "mandate", "due on"]) {
+            // "Refund of Rs 499 to be credited in 5 days": only announced. The credit itself comes later.
+            if t.contains(futureRegex) || any(["will be", "scheduled", "pre-debit", "e-mandate", "mandate", "due on"]) {
                 return "a payment that hasn't happened yet"
             }
             if any(["requested money", "has requested", "collect request"]) { return "a payment request" }

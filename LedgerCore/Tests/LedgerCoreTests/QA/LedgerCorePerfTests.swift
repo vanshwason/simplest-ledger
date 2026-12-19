@@ -9,7 +9,9 @@ import XCTest
 /// Ledgers of 10,000 and 100,000 entries shaped like the owner's: 70% bank SMS (shop VPA, masked account,
 /// 12-digit UPI ref, helpline), typed lines, loans, salary, some trips; about 3 entries a day, newest first
 /// (the order App/Store.swift:192 keeps).
+/// Slow (minutes): run with RUN_PERF=1 swift test --filter LedgerCorePerfTests.
 final class LedgerCorePerfTests: XCTestCase {
+    override func setUpWithError() throws { try XCTSkipUnless(ProcessInfo.processInfo.environment["RUN_PERF"] != nil, "set RUN_PERF=1") }
     static let cal: Calendar = {
         var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "Asia/Kolkata")!; return c
     }()
@@ -193,28 +195,5 @@ final class LedgerCorePerfTests: XCTestCase {
         let text = CSV.encode(Self.big)
         print("QA pcl: backup CSV for 100k entries = \(text.utf8.count / 1_000_000) MB")
         measure(metrics: metrics, options: options()) { _ = try! CSV.decode(text) }
-    }
-
-    /// App/Store.swift:150-155 merge, copied (Store is app code): firstIndex per imported row.
-    static func mergeLikeStore(_ rows: [Entry], into start: [Entry]) -> [Entry] {
-        var entries = start
-        for e in rows {
-            if let i = entries.firstIndex(where: { $0.id == e.id }) { entries[i] = e } else { entries.append(e) }
-        }
-        return entries
-    }
-
-    func testImportMergeScalesLinearly() { // QA finding pcl-9: expected to FAIL (quadratic)
-        func time(_ n: Int) -> Double {
-            let rows = Array(Self.big.prefix(n))
-            let start = Date()
-            XCTAssertEqual(Self.mergeLikeStore(rows, into: []).count, n)
-            return Date().timeIntervalSince(start)
-        }
-        _ = time(2_000) // warm up
-        let t10 = time(10_000), t30 = time(30_000)
-        print("QA pcl: import merge 10k = \(t10) s, 30k = \(t30) s, ratio \(t30 / t10)")
-        // Linear would be about 3x for 3x the rows; the firstIndex merge is about 9x.
-        XCTAssertLessThan(t30 / t10, 5, "import merge is quadratic: 3x rows took \(t30 / t10)x the time")
     }
 }

@@ -19,12 +19,14 @@ final class UATRefundAndTypingTests: XCTestCase {
     let amazonCard = "INR 2,499.00 spent using ICICI Bank Card XX5003 on 10-Dec-26 on AMAZON PAY IN E."
     let swiggyUPI = "Rs 700.00 debited from A/c XX4821 for UPI txn to VPA swiggy@ybl. UPI Ref 634512345678"
 
-    /// Mirrors Store.addFromMessage (offline path): filter, dedupe, parse, refund match/apply.
+    /// Mirrors Store.addFromMessage (offline path): filter, 10-minute dedupe, parse, repeat check, then the suggested
+    /// purchase applied as if you tapped Apply.
     @discardableResult
     func receive(_ text: String, into ledger: inout [Entry], daysAgo: Double = 0) -> String {
         if let reason = MessageFilter.ignoreReason(text) { return "skipped: \(reason)" }
-        if ledger.contains(where: { $0.raw == text || $0.raw.hasSuffix("Refund: " + text) }) { return "duplicate" }
         let e = parse(text, daysAgo: daysAgo)
+        if ledger.contains(where: { $0.raw == text && abs($0.date.timeIntervalSince(e.date)) < 600 }) { return "duplicate" }
+        if Refund.isRefund(e), Refund.repeatOf(e, in: ledger) != nil { return "duplicate refund" }
         if Refund.isRefund(e), let p = Refund.match(for: e, in: ledger) {
             let i = ledger.firstIndex { $0.id == p.id }!
             ledger[i] = Refund.apply(e, to: ledger[i]); return "refund applied"

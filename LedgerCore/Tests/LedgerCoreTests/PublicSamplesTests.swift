@@ -19,7 +19,7 @@ final class PublicSamplesTests: XCTestCase {
         ("Your Debit Card XX1234 has been credited with a refund of Rs 499.00 on 12-11-26", 499, .income),
         ("Refund of Rs.1,299.00 for your ICICI Bank Credit Card XX7731 transaction at MYNTRA has been credited on 12-Nov-26.", 1299, .income),
         ("INR 3,499.00 spent using ICICI Bank Card XX7731 on 12-Nov-26 on AMAZON PAY IN. Avl Limit: INR 1,46,501.00. If not you, call 1800 2662/SMS BLOCK 7731 to 9215676766", 3499, .expense),
-        ("USD 12.99 spent on your HDFC Bank Credit Card ending 2210 at NETFLIX.COM on 12-11-26 at 09:14:22. Avl Lmt INR 1,02,340.00", nil, .expense), // foreign: asks you for ₹
+        ("USD 12.99 spent on your HDFC Bank Credit Card ending 2210 at NETFLIX.COM on 12-11-26 at 09:14:22. Avl Lmt INR 1,02,340.00", Decimal(string: "12.99"), .expense), // kept in dollars
         ("You spent $25.00 at STEAM with card XX4321 on 12-11-26 (INR 2,150.00)", 2150, .expense),
         ("Thanks for using HDFC Bank Card XX4821 for Rs. 3000.00 at ATM CHENNAI on 2026-11-12:14:02:11 for Cash Withdrawal. Avl bal: Rs 15,230.45", 3000, .expense),
         ("₹1,045 debited from a/c **3301 at RELIANCE SMART on 12 Nov 2026. Bal ₹9,120.40", 1045, .expense),
@@ -85,7 +85,7 @@ final class PublicSamplesTests: XCTestCase {
         XCTAssertEqual(RuleParser.parse(Self.transactions[11].text).method, "Card")
         XCTAssertEqual(RuleParser.parse(Self.transactions[16].text).category, "EMI & Insurance")
         XCTAssertEqual(RuleParser.parse(Self.transactions[17].text).method, "Credit Card")
-        XCTAssertTrue(RuleParser.parse(Self.transactions[12].text).needsInput) // USD: asks how much in ₹
+        XCTAssertEqual(RuleParser.parse(Self.transactions[12].text).currency, "USD") // kept in dollars, apart from ₹ totals
     }
 
     static let receipts: [(lines: [String], total: Decimal)] = [

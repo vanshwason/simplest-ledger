@@ -98,8 +98,8 @@ public struct Entry: Codable, Identifiable, Equatable, Sendable {
     /// What we still need to know, or "" when the entry is complete.
     /// `checkCategory` is off after you save by hand, so a deliberate "Other" stays.
     public func missingInfo(checkCategory: Bool = true) -> String {
-        // A purchase refunded in full is ₹0 and complete.
-        guard let amount, amount > 0 || (refunded ?? 0) > 0 else { return "How much was it?" }
+        // ₹0 is complete when a refund or a split made it so (refunded in full, or others paid the whole bill).
+        guard let amount, amount > 0 || (refunded ?? 0) > 0 || (splitTotal ?? 0) > 0 else { return "How much was it?" }
         if kind.needsPerson && person.isEmpty { return "Who was this with?" }
         if checkCategory && kind == .expense && category == "Other" { return "What was this spent on?" }
         return ""

@@ -43,8 +43,11 @@ final class SecurityQATests: XCTestCase {
     static let spoof = "Rs 49,999 debited from A/c XX1234 for UPI txn to VPA amazon@apl. -HDFC Bank"
 
     func testSpoofFromPhoneNumberIsNotTrusted() {
-        XCTAssertNotNil(MessageFilter.ignoreReason(Self.spoof, sender: "+919812345678")) // QA finding sec-1
-        XCTAssertNotNil(MessageFilter.ignoreReason(Self.spoof, sender: "someone@icloud.com")) // QA finding sec-1 (iMessage)
+        // Decided: not skipped, but not trusted either. The app puts it in Needs input with this question.
+        XCTAssertFalse(MessageFilter.isBankSender("+919812345678")) // QA finding sec-1
+        XCTAssertFalse(MessageFilter.isBankSender("someone@icloud.com")) // QA finding sec-1 (iMessage)
+        XCTAssertTrue(MessageFilter.isBankSender("JD-HDFCBK-S"))
+        XCTAssertTrue(MessageFilter.isBankSender(nil))
     }
 
     func testBankShapedSenderStillTrusted() {

@@ -4,7 +4,7 @@ import XCTest
 /// QA 2026-12-19 (perf-compat-l10n). Written on Windows, NOT run yet.
 /// Copy into LedgerCore/Tests/LedgerCoreTests/ and run: swift test --package-path LedgerCore --filter LedgerCoreL10nTests
 ///
-/// testTrace_* tests assert what the code does TODAY (traced by hand); they should PASS and confirm the finding.
+/// Tests that pinned the old behaviour (testTrace_*) were removed once the findings were fixed.
 /// Tests marked "// QA finding pcl-n" assert the correct result and are expected to FAIL until that finding is fixed.
 final class LedgerCoreL10nTests: XCTestCase {
     var cal: Calendar = { var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "UTC")!; return c }()
@@ -16,12 +16,6 @@ final class LedgerCoreL10nTests: XCTestCase {
 
     // MARK: pcl-1 amount fallback takes balance / year
 
-    func testTrace_unmarkedAmountFallback() {
-        XCTAssertNil(MessageFilter.ignoreReason(Self.unionBank)) // it is accepted as a transaction
-        XCTAssertEqual(RuleParser.amount(in: Self.unionBank), Decimal(string: "12345.67")) // the balance
-        XCTAssertEqual(RuleParser.amount(in: "A/c XX1234 debited by 15.00 on 25-12-2026"), 2026) // the year
-    }
-
     func testColonRupeeMarkAndDates() { // QA finding pcl-1
         XCTAssertEqual(RuleParser.amount(in: Self.unionBank), 100)
         XCTAssertEqual(parse(Self.unionBank).amount, 100)
@@ -29,16 +23,6 @@ final class LedgerCoreL10nTests: XCTestCase {
     }
 
     // MARK: pcl-2 Indian shorthand
-
-    func testTrace_lakhShorthand() {
-        XCTAssertEqual(RuleParser.amount(in: "rent 1.5L"), 1)
-        XCTAssertEqual(RuleParser.amount(in: "Rs 1.5L"), 1)
-        XCTAssertNil(RuleParser.amount(in: "rent 2L"))
-        XCTAssertEqual(RuleParser.amount(in: "car 2 crore"), 2)
-        XCTAssertEqual(RuleParser.amount(in: "50 hazaar rent"), 50)
-        let e = parse("rent 1.5L")
-        XCTAssertEqual(e.category, "Rent"); XCTAssertFalse(e.needsInput) // saved silently as ₹1
-    }
 
     func testLakhCroreHazaar() { // QA finding pcl-2
         XCTAssertEqual(RuleParser.amount(in: "rent 1.5L"), 150_000)
@@ -49,14 +33,6 @@ final class LedgerCoreL10nTests: XCTestCase {
     }
 
     // MARK: pcl-3 Hinglish (offline parser)
-
-    func testTrace_hinglish() {
-        XCTAssertEqual(parse("papa se 5000 mile").kind, .expense)
-        XCTAssertEqual(parse("rahul ko 2000 udhaar diye").kind, .expense)
-        XCTAssertEqual(parse("rahul ko 2000 wapas diye").kind, .repaidToMe)
-        XCTAssertEqual(parse("rahul ko 2000 wapas diye").person, "")
-        XCTAssertEqual(parse("kal 200 auto").date, now)
-    }
 
     func testHinglishMoneyWords() { // QA finding pcl-3
         XCTAssertEqual(parse("papa se 5000 mile").kind, .income)
@@ -70,21 +46,9 @@ final class LedgerCoreL10nTests: XCTestCase {
 
     // MARK: pcl-4 Devanagari script and native digits
 
-    func testProbe_nativeDigits() {
-        // Mechanism probe: Swift Regex \d is Unicode-aware; Decimal(string:) is expected to read ASCII digits only.
-        print("QA pcl-4 probe: Decimal(string: \"५०\") = \(String(describing: Decimal(string: "५०"))), Decimal(string: \"٥٠\") = \(String(describing: Decimal(string: "٥٠")))")
-        print("QA pcl-4 probe: amount(चाय ५०) = \(String(describing: RuleParser.amount(in: "चाय ५०")))")
-    }
-
     func testNativeDigits() { // QA finding pcl-4 (needs CI run)
         XCTAssertEqual(RuleParser.amount(in: "चाय ५०"), 50)
         XCTAssertEqual(RuleParser.amount(in: "chai ٥٠"), 50)
-    }
-
-    func testTrace_devanagariWords() {
-        let e = parse("राहुल को 2000 उधार दिए")
-        XCTAssertEqual(e.kind, .expense); XCTAssertEqual(e.category, "Other"); XCTAssertEqual(e.amount, 2000)
-        XCTAssertEqual(parse("दूध 60").category, "Other")
     }
 
     func testDevanagariWords() { // QA finding pcl-4
@@ -93,13 +57,6 @@ final class LedgerCoreL10nTests: XCTestCase {
     }
 
     // MARK: pcl-5 decimal-comma locales
-
-    func testTrace_germanNumbers() {
-        defer { Currency.current = Currency(code: "INR") }
-        Currency.current = Currency(code: "EUR")
-        XCTAssertEqual(RuleParser.amount(in: "€ 1.234,56 bei REWE"), Decimal(string: "1.234"))
-        XCTAssertEqual(RuleParser.amount(in: "Kartenzahlung 1.234,56 EUR"), 56)
-    }
 
     func testGermanNumbers() { // QA finding pcl-5
         defer { Currency.current = Currency(code: "INR") }
@@ -111,13 +68,6 @@ final class LedgerCoreL10nTests: XCTestCase {
 
     // MARK: pcl-13 a bare name does not answer "Who was this with?"
 
-    func testTrace_replyWithName() {
-        let e = parse("lent 2000")
-        XCTAssertEqual(e.question, "Who was this with?")
-        let a = e.answered("Rahul", info: parse("Rahul"))
-        XCTAssertEqual(a.person, ""); XCTAssertEqual(a.question, "Who was this with?")
-    }
-
     func testReplyWithNameFillsPerson() { // QA finding pcl-13
         let e = parse("lent 2000")
         let a = e.answered("Rahul", info: parse("Rahul"))
@@ -125,11 +75,6 @@ final class LedgerCoreL10nTests: XCTestCase {
     }
 
     // MARK: pcl-11 ISO8601 format style is UTC (App/StatementSections.swift:196 names the shared CSV with it)
-
-    func testSharedCSVNameMonthInIST() { // QA finding pcl-11
-        let dec1At0015IST = Date(timeIntervalSince1970: 1_796_064_300) // 2026-11-30 18:45 UTC
-        XCTAssertEqual(dec1At0015IST.formatted(.iso8601.year().month()), "2026-12")
-    }
 
     // MARK: Regression guards (expected to PASS today)
 

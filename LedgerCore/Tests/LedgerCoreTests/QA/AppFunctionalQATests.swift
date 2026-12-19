@@ -19,7 +19,7 @@ final class AppFunctionalQATests: XCTestCase {
         let uber = parse("Dear UPI user A/C X4821 debited by 250.0 on date 20Nov26 trf to UBER INDIA Refno 631299887766. If not u? call 1800111109. -SBI")
         XCTAssertEqual(uber.amount, Decimal(string: "250.0"))
         XCTAssertEqual(uber.category, "Transport")
-        XCTAssertEqual(Shop.words(uber.raw), ["user", "uber", "refno"]) // today: bank words counted as shop names
+        XCTAssertEqual(Shop.words(uber.raw), ["uber"]) // only the payee, not the bank's words
         XCTAssertNil(Shop.lastCategory(for: uber, in: [blinkit])) // QA finding app-1 (today: "Groceries")
         // Control: the same shop on the same bank still remembers its category.
         let blinkit2 = parse("Dear UPI user A/C X4821 debited by 90.0 on date 20Nov26 trf to BLINKIT Refno 631200000001. If not u? call 1800111109. -SBI")
