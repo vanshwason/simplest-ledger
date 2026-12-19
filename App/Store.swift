@@ -177,6 +177,14 @@ final class Store {
         return nil
     }
 
+    /// A category picked from a notification button or the long-press menu. A refund keeps asking which purchase.
+    func setCategory(_ id: UUID, to category: String) {
+        guard var e = entries.first(where: { $0.id == id }) else { return }
+        e.category = category
+        if e.question != Refund.question { e.question = e.missingInfo(checkCategory: false) }
+        update(e)
+    }
+
     /// Your most used spending categories lately, for the notification buttons.
     func topCategories(_ n: Int) -> [String] {
         let since = Date().addingTimeInterval(-90 * 86_400)

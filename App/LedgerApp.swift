@@ -124,7 +124,7 @@ struct ContentView: View {
     private func startTrip(_ name: String) {
         let clean = name.trimmingCharacters(in: .whitespaces)
         // A trip name used before gets the month added, so two Goa trips don't merge.
-        let unique = Trip.uniqueName(clean.isEmpty ? "Trip" : clean, existing: Set(store.entries.compactMap(\.trip)))
+        let unique = TripCommand.uniqueName(clean.isEmpty ? "Trip" : clean, existing: Set(store.entries.compactMap(\.trip)))
         animate { store.activeTrip = unique; filter = .trip }
     }
 
@@ -179,31 +179,7 @@ struct ContentView: View {
                         else { Button { editing = e } label: { EntryRow(entry: e) }.tint(.primary) }
                     }
                         .matchedTransitionSource(id: e.id, in: zoom) // the edit sheet zooms out of this row
-                        .contextMenu { // long-press actions
-                            Button { editing = e } label: { Label("Edit", systemImage: "pencil") }
-                            Button { animate { selection = [e.id]; editMode = .active } } label: {
-                                Label("Select", systemImage: "checkmark.circle")
-                            }
-                            Menu {
-                                ForEach(RuleParser.categoryNames, id: \.self) { name in
-                                    // setCategory keeps a refund's "which purchase?" question.
-                                    Button("\(RuleParser.emoji(for: name)) \(name)") { animate { store.setCategory(e.id, to: name) } }
-                                }
-                            } label: { Label("Category", systemImage: "tag") }
-                            if e.kind == .expense {
-                                Button { enqueue(PendingSplit(request: SplitRequest(), target: e)) } label: {
-                                    Label("Split…", systemImage: "person.2")
-                                }
-                            }
-                            // This phone only, cleared after 2 minutes: bank texts shouldn't sync to other devices' clipboards.
-                            Button {
-                                UIPasteboard.general.setItems([[UTType.plainText.identifier: e.raw]],
-                                                              options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(120)])
-                            } label: { Label("Copy Text", systemImage: "doc.on.doc") }
-                            Button(role: .destructive) { delete([e.id]) } label: {
-                                Label("Delete", systemImage: "trash")
-                            }
-                        }
+                        .contextMenu { rowMenu(e) } // long-press actions
                 }
                 // Swipe-to-delete off while selecting, so rows show only the checkmark.
                 .onDelete(perform: editMode.isEditing ? nil : { offsets in delete(offsets.map { shown[$0].id }) })
@@ -393,6 +369,33 @@ struct ContentView: View {
 
     private func enqueue(_ split: PendingSplit) {
         if splitting == nil { splitting = split } else { splitQueue.append(split) }
+    }
+
+    /// Long-press actions on a row (its own function so the list type-checks quickly).
+    @ViewBuilder private func rowMenu(_ e: Entry) -> some View {
+        Button { editing = e } label: { Label("Edit", systemImage: "pencil") }
+        Button { animate { selection = [e.id]; editMode = .active } } label: {
+            Label("Select", systemImage: "checkmark.circle")
+        }
+        Menu {
+            ForEach(RuleParser.categoryNames, id: \.self) { name in
+                // setCategory keeps a refund's "which purchase?" question.
+                Button("\(RuleParser.emoji(for: name)) \(name)") { animate { store.setCategory(e.id, to: name) } }
+            }
+        } label: { Label("Category", systemImage: "tag") }
+        if e.kind == .expense {
+            Button { enqueue(PendingSplit(request: SplitRequest(), target: e)) } label: {
+                Label("Split…", systemImage: "person.2")
+            }
+        }
+        // This phone only, cleared after 2 minutes: bank texts shouldn't sync to other devices' clipboards.
+        Button {
+            UIPasteboard.general.setItems([[UTType.plainText.identifier: e.raw]],
+                                          options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(120)])
+        } label: { Label("Copy Text", systemImage: "doc.on.doc") }
+        Button(role: .destructive) { delete([e.id]) } label: {
+            Label("Delete", systemImage: "trash")
+        }
     }
 
     /// Segmented when it fits; a menu at the largest text sizes, where three segments would cut off.
