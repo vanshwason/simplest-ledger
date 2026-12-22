@@ -289,6 +289,9 @@ struct EditView: View {
                             .font(.largeTitle.bold()).keyboardType(.decimalPad).focused($focus, equals: .amount)
                             .accessibilityLabel("Amount")
                     }
+                    if !amountText.isEmpty && RuleParser.number(amountText) == nil {
+                        Text("That isn't an amount. Use digits, like 499 or 1,500.").font(.caption).foregroundStyle(dangerColor)
+                    }
                     Picker("Type", selection: $entry.kind) {
                         ForEach(Kind.allCases, id: \.self) { Text($0.label).tag($0) }
                     }
@@ -356,7 +359,13 @@ struct EditView: View {
                                 .font(.caption).foregroundStyle(subtle)
                         }
                         Spacer()
-                        Text(p.amount.map { money($0, code: p.currency) } ?? "").monospacedDigit().foregroundStyle(.primary)
+                        VStack(alignment: .trailing, spacing: 2) {
+                            Text(p.amount.map { money($0, code: p.currency) } ?? "").monospacedDigit().foregroundStyle(.primary)
+                            // What tapping does, before you tap: the purchase after this refund comes off.
+                            if let after = Refund.apply(entry, to: p).amount, p.amount != nil {
+                                Text("becomes \(money(after, code: p.currency))").font(.caption).monospacedDigit().foregroundStyle(subtle)
+                            }
+                        }
                     }
                 }
                 .accessibilityElement(children: .combine)
@@ -427,6 +436,7 @@ struct SplitSheet: View {
     /// Why Split can't be tapped yet, or nil.
     private var problem: String? {
         guard mode == .paidAmount else { return nil }
+        if !paidText.isEmpty && RuleParser.number(paidText) == nil { return "That isn't an amount. Use digits, like 499." }
         let paid = current.contributed ?? 0
         if paid <= 0 { return "Type what they paid." }
         if bill > 0 && paid >= bill { return "They paid the whole bill or more. Use Lent or Borrowed instead." }

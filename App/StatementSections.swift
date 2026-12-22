@@ -149,6 +149,7 @@ struct StatementSections: View {
         VStack(alignment: .leading, spacing: 2) {
             Text(label).font(.subheadline).foregroundStyle(subtle)
             Text(money(value)).font(.title2.bold()).monospacedDigit().foregroundStyle(color)
+                .contentTransition(.numericText(value: NSDecimalNumber(decimal: value).doubleValue))
                 .minimumScaleFactor(0.8).lineLimit(2)
                 .accessibilityLabel(spoken(value))
         }

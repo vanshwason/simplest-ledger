@@ -59,6 +59,7 @@ struct ContentView: View {
     @State private var scanning: QueuedLine? // receipt being read
     @State private var filter = Filter.all
     @State private var search = ""
+    @AppStorage("recentSearches") private var recentSearches = "" // newest first, one per line, on this phone only
     @State private var askTripName = false
     @State private var tripName = ""
     @State private var notice: String? // shown above the text box when a command found nothing
@@ -85,6 +86,7 @@ struct ContentView: View {
     @State private var confirmDelete = false
     // Haptic and symbol-bounce triggers.
     @State private var added = 0
+    @State private var justAdded = false // the send arrow shows a tick for a moment
     @State private var flagged = 0
     @State private var deleted = 0
     @FocusState private var inputFocused: Bool
@@ -107,18 +109,32 @@ struct ContentView: View {
         // "540" or "₹5,40" also finds the amount as stored (540), not only as shown.
         let digits = search.filter { $0.isNumber || $0 == "." }
         let onlyAmount = !digits.isEmpty && search.allSatisfy { $0.isNumber || ".,₹ ".contains($0) }
-        return store.entries.filter { e in
-            let inFilter = switch filter {
+        let inFilter = store.entries.filter { e in
+            switch filter {
             case .all: true
             case .needsInput: e.needsInput
             case .trip: e.trip != nil && e.trip == store.activeTrip
             }
-            guard inFilter, !search.isEmpty else { return inFilter }
-            if onlyAmount, let a = e.amount, "\(a)".hasPrefix(digits) { return true }
-            return [e.raw, e.category, e.person, e.method, e.note, e.trip ?? "", e.amount.map { money($0, code: e.currency) } ?? "",
-                    e.date.formatted(.dateTime.day().month().year().locale(english))]
-                .contains { $0.localizedCaseInsensitiveContains(search) }
         }
+        guard !search.isEmpty else { return inFilter }
+        let fields: (Entry) -> [String] = { e in
+            [e.raw, e.category, e.person, e.method, e.note, e.trip ?? "", e.amount.map { money($0, code: e.currency) } ?? "",
+             e.date.formatted(.dateTime.day().month().year().locale(english))]
+        }
+        let exact = inFilter.filter { e in
+            if onlyAmount, let a = e.amount, "\(a)".hasPrefix(digits) { return true }
+            return fields(e).contains { $0.localizedCaseInsensitiveContains(search) }
+        }
+        // Nothing matches as typed: allow one wrong letter per word, so "amzon" still finds Amazon.
+        return exact.isEmpty ? inFilter.filter { Suggest.loosely(fields($0).joined(separator: " "), matches: search) } : exact
+    }
+
+    private var recent: [String] { recentSearches.split(separator: "\n").map(String.init) }
+
+    private func rememberSearch() {
+        let typed = search.trimmingCharacters(in: .whitespaces)
+        guard !typed.isEmpty else { return }
+        recentSearches = ([typed] + recent.filter { $0.caseInsensitiveCompare(typed) != .orderedSame }).prefix(5).joined(separator: "\n")
     }
 
     private func startTrip(_ name: String) {
@@ -212,6 +228,14 @@ struct ContentView: View {
             .scrollDismissesKeyboard(.interactively)
             // Search sits under the title so the bottom edge belongs to the input bar.
             .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .automatic))
+            .searchSuggestions {
+                if search.isEmpty && !recent.isEmpty {
+                    ForEach(recent, id: \.self) { Label($0, systemImage: "clock.arrow.circlepath").searchCompletion($0) }
+                    Button("Clear Recent Searches", role: .destructive) { recentSearches = "" }
+                }
+            }
+            .onSubmit(of: .search, rememberSearch)
+            .animation(motion(), value: shown.map(\.id)) // rows glide to their new place when an answer or edit moves them
             .safeAreaBar(edge: .bottom) { // safeAreaBar adds the scroll edge fade under the glass
                 ZStack { // the input bar and delete bar slide past each other
                     if editMode.isEditing { deleteBar.transition(barTransition) } else { inputBar.transition(barTransition) }
@@ -509,8 +533,15 @@ struct ContentView: View {
                 .padding(.leading, 16).padding(.trailing, 4)
                 .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 22))
                 Button(action: add) { // always ready: progress shows in the list, not here
-                    Image(systemName: "arrow.up").font(.body.bold())
+                    Image(systemName: justAdded ? "checkmark" : "arrow.up").font(.body.bold())
+                        .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
                         .symbolEffect(.bounce.up, value: added)
+                }
+                .task(id: added) { // the button stays usable; only its icon confirms the entry went in
+                    guard added > 0 else { return }
+                    justAdded = true
+                    try? await Task.sleep(for: .seconds(1.2))
+                    justAdded = false
                 }
                 .buttonStyle(.glassProminent)
                 .tint(accent)
@@ -766,7 +797,8 @@ struct StatementView: View {
                 StatementSections(s: summary, openNeedsInput: { dismiss(); openNeedsInput() })
             }
             .task(id: "\(month.timeIntervalSince1970)-\(store.version)") {
-                summary = Statement.summary(for: month, entries: store.entries)
+                let fresh = Statement.summary(for: month, entries: store.entries)
+                withAnimation(motion()) { summary = fresh } // the totals roll to their new values
             }
             .id(month) // a new month pushes in from the side you tapped
             .transition(reduceMotion ? .opacity : .push(from: forward ? .trailing : .leading))

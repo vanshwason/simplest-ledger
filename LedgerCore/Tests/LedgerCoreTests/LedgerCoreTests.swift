@@ -362,4 +362,16 @@ final class LedgerCoreTests: XCTestCase {
         let back = try XCTUnwrap(CSV.decode(csv).first)
         XCTAssertEqual(back.raw, e.raw); XCTAssertEqual(back.note, e.note); XCTAssertEqual(back.person, e.person)
     }
+
+    func testForgivingSearch() {
+        let text = "Paid Rs 499 to Amazon Pay via UPI Shopping"
+        XCTAssertTrue(Suggest.loosely(text, matches: "amzon"))      // a letter missing
+        XCTAssertTrue(Suggest.loosely(text, matches: "amazzon"))    // a letter extra
+        XCTAssertTrue(Suggest.loosely(text, matches: "amezon shop")) // a wrong letter, and a word half typed
+        XCTAssertTrue(Suggest.loosely(text, matches: "amzo"))       // still typing
+        XCTAssertFalse(Suggest.loosely(text, matches: "flipkart"))
+        XCTAssertFalse(Suggest.loosely(text, matches: "498"))       // amounts are never guessed
+        XCTAssertFalse(Suggest.loosely(text, matches: "upx"))       // short words must match as typed
+        XCTAssertFalse(Suggest.loosely(text, matches: "  "))
+    }
 }

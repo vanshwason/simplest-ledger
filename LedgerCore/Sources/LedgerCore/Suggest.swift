@@ -64,6 +64,19 @@ public enum Suggest {
         return commands.filter { $0.count >= 4 }.first { distance(word, $0) <= ($0.count >= 6 ? 2 : 1) }
     }
 
+    /// Forgiving search: every typed word starts a word of `text`, give or take one wrong, missing or extra
+    /// letter ("amzon" finds Amazon). Words under 4 letters and words with digits must match as typed.
+    public static func loosely(_ text: String, matches query: String) -> Bool {
+        let split: (String) -> [String] = { $0.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init) }
+        let have = split(text), want = split(query)
+        return !want.isEmpty && want.allSatisfy { w in
+            let fuzzy = w.count >= 4 && w.allSatisfy(\.isLetter)
+            return have.contains { h in
+                h.hasPrefix(w) || (fuzzy && (distance(w, String(h.prefix(w.count))) <= 1 || distance(w, String(h.prefix(w.count + 1))) <= 1))
+            }
+        }
+    }
+
     static func distance(_ a: String, _ b: String) -> Int {
         let a = Array(a), b = Array(b)
         var row = Array(0...b.count)
