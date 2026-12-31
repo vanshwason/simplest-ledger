@@ -12,6 +12,8 @@ public enum Statement {
         public var month = "", previousMonth = ""
         public var spent: Decimal = 0, previousSpent: Decimal = 0
         public var moneyIn: Decimal = 0, moneyOut: Decimal = 0
+        /// Moved between your own accounts: in none of the other totals.
+        public var moved: Decimal = 0
         public var byKind: [(kind: Kind, total: Decimal)] = []
         public var categories: [Line] = [], methods: [Line] = [], trips: [Line] = []
         /// Balance at month end: positive means they owe you.
@@ -63,10 +65,11 @@ public enum Statement {
             s.previousMonth = fmt.string(from: prev)
             s.previousSpent = sum(entries.filter { $0.kind == .expense && inside(prevInterval, $0.date) })
         }
-        s.byKind = Kind.allCases.map { k in (k, sum(s.entries.filter { $0.kind == k })) }.filter { $0.total != 0 }
-        s.moneyIn = sum(s.entries.filter(\.kind.isIn)); s.moneyOut = sum(s.entries.filter { !$0.kind.isIn })
+        s.byKind = Kind.allCases.filter { $0 != .transfer }.map { k in (k, sum(s.entries.filter { $0.kind == k })) }.filter { $0.total != 0 }
+        s.moneyIn = sum(s.entries.filter(\.kind.isIn)); s.moneyOut = sum(s.entries.filter(\.kind.isOut))
+        s.moved = sum(s.entries.filter { $0.kind == .transfer })
         s.categories = lines(expenses) { $0.category }
-        s.methods = lines(s.entries.filter { !$0.kind.isIn }) { $0.method.isEmpty ? "Not specified" : $0.method }
+        s.methods = lines(s.entries.filter(\.kind.isOut)) { $0.method.isEmpty ? "Not specified" : $0.method }
         s.trips = Set(s.entries.compactMap(\.trip)).sorted().map { Line(name: $0, amount: s.entries.spent(onTrip: $0)) }
 
         // Balances run across all history up to the end of this month.
@@ -139,6 +142,7 @@ public enum Statement {
             lines += ["", s.sentence, ""] + s.byKind.map { pad($0.kind.label) + money($0.total) }
             lines += ["", pad("Money in") + money(s.moneyIn), pad("Money out") + money(s.moneyOut),
                       pad("Net") + money(s.moneyIn - s.moneyOut)]
+            if s.moved > 0 { lines.append("Moved between your accounts " + money(s.moved) + " (not in the totals)") }
             for o in s.otherCurrencies { lines.append(pad("Also spent") + money(o.amount, code: o.name) + " (not in the totals)") }
         }
         section(.categories, "SPENDING BY CATEGORY", s.categories)
@@ -162,7 +166,7 @@ public enum Statement {
         guard parts.contains(.entries) else { return lines.joined(separator: "\n") }
         lines += ["", "ENTRIES"]
         for e in s.entries {
-            let details = [e.category, e.method, e.person].filter { !$0.isEmpty }.joined(separator: ", ")
+            let details = [e.kind == .transfer ? Transfer.route(e) ?? "" : e.category, e.method, e.person].filter { !$0.isEmpty }.joined(separator: ", ")
             lines.append("  \(fmt.string(from: e.date))  \(pad(e.kind.label, 10))\(pad(e.amount.map { money($0) } ?? "?", 11))\(details)")
         }
         return lines.joined(separator: "\n")

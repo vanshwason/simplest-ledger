@@ -14,7 +14,7 @@ public enum RuleParser {
                             "dth", "postpaid", "airtel", "jio", "cable", "बिजली", "पानी"]),
         ("Rent", "🏠", ["rent", "kiraya", "maintenance", "किराया"]),
         ("ATM Cash", "🏧", ["atm", "wdl", "withdrawal", "withdrawn"]),
-        ("Transport", "🚕", ["uber", "ola", "rapido", "auto", "cab", "taxi", "metro", "bus", "petrol", "diesel", "fuel",
+        ("Transport", "🚕", ["uber", "uberindia", "ola", "rapido", "auto", "cab", "taxi", "metro", "bus", "petrol", "diesel", "fuel",
                             "parking", "toll", "fastag", "पेट्रोल", "ऑटो"]),
         ("Online Shopping", "📦", ["amazon", "amzn", "flipkart", "myntra", "meesho", "ajio", "nykaa", "online"]),
         ("Shopping", "🛍️", ["clothes", "shoes", "shirt", "jeans", "shopping", "mall"]),
@@ -61,6 +61,8 @@ public enum RuleParser {
     /// "Avl Bal Rs 900", "Avl Lmt INR 50,000.00": numbers that are what's left, not what moved.
     static let balanceRegex = try! Regex(#"(?:bal|balance|limit|lmt)[^\d]{0,14}\d(?:[\d,.]*\d)?"#).ignoresCase()
 
+    static let endingRegex = try! Regex(#"ending\s+(?:in\s+|with\s+)?\d{3,6}\b"#).ignoresCase()
+
     static let refundWords = ["refund", "refunded", "refunds", "reversal", "reversed", "cashback"]
     /// "got 2000 back", "paid me back", "wapas diye": a loan coming home. A plain "back" ("flight back to Delhi") isn't one.
     static let repayRegex = try! Regex(#"\b(?:paid|pay|pays|got|get|gave|give|given|returned|return|sent|send|received|receive|de|diye|diya|di|mila|mile|liye|liya)\b(?:\s+\S+){0,3}?\s+back\b"#).ignoresCase()
@@ -96,6 +98,10 @@ public enum RuleParser {
             kind = .lent
         } else if has(borrowWords) || (udhaar && took) {
             kind = .borrowed
+        } else if creditedFirst(lower) {
+            kind = .income // "Your a/c XX2416 is credited … and debited from a/c XX7418": theirs was debited
+        } else if has(["received"]) && !has(["credited"]) && lower.contains(yourPaymentRegex) {
+            kind = .expense // a shop's "we've received your payment"
         } else if has(["debited", "spent", "deducted", "withdrawn", "खर्च"]) || (bankText && has(["dr"])) {
             kind = .expense // bank SMS often says "debited from you … credited to them"
         } else if has(["received", "got", "salary", "income", "credited", "earned", "mila", "mile", "mili", "मिले", "मिला"])
@@ -139,6 +145,43 @@ public enum RuleParser {
         }
         entry.question = entry.missingInfo()
         return entry
+    }
+
+    static let creditedRegex = try! Regex(#"(?:a/c|acct|account)\s*(?:no\.?\s*)?[x*]*\d*\s+(?:is\s+|has\s+been\s+|was\s+)?credited"#).ignoresCase()
+    static let yourPaymentRegex = try! Regex(#"your\s+(?:payment|order|booking|bill|recharge|ticket|policy)"#).ignoresCase()
+
+    static func creditedFirst(_ lower: String) -> Bool {
+        guard let c = lower.firstMatch(of: creditedRegex) else { return false }
+        return lower.range(of: "debited").map { c.range.lowerBound < $0.lowerBound } ?? true
+    }
+
+    /// The text says which way the money went, so there's nothing for the on-device model to guess.
+    public static func saysDirection(_ text: String) -> Bool {
+        !MessageFilter.words(text.lowercased()).isDisjoint(with: ["debited", "spent", "deducted", "withdrawn", "credited", "received"])
+    }
+
+    /// A shop name's category: "BOOK MY SHOW" also counts as "bookmyshow".
+    static func category(ofName name: String) -> String? {
+        let words = name.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
+        return category(of: [words.joined()]) ?? category(of: words)
+    }
+
+    /// Where a bank text turns into the bank's own advice: "To convert this txn to EMI", "Enjoy Zero Forex Markup".
+    static let adviceRegex = try! Regex(#"\b(?:to\s+convert|to\s+dispute|if\s+not|know\s+more|enjoy)\b.*"#).ignoresCase().dotMatchesNewlines()
+
+    /// An SMS entry's category: the shop's name first, then the bank's wording, then the model's `guess`, but only when
+    /// the text names a shop to guess from. With no shop it's Other, and `ask` is false: it isn't worth a question.
+    public static func messageCategory(_ text: String, kind: Kind, guess: String? = nil) -> (category: String, ask: Bool) {
+        if kind.needsPerson { return ("Loan", true) }
+        let shop = Shop.payee(text)
+        if let c = shop.flatMap(category(ofName:)) { return (c, true) }
+        let words = text.lowercased().replacing(adviceRegex, with: "")
+            .split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init).filter { !generic.contains($0) }
+        if let c = category(of: words) { return (c, true) }
+        if kind == .income { return ("Income", true) }
+        guard shop != nil else { return ("Other", false) }
+        let fits = guess.map { categoryNames.contains($0) && !["Loan", "Income", "Salary", "Split"].contains($0) } ?? false
+        return (fits ? guess! : "Other", true)
     }
 
     /// "refund", "reversal", "credited back", "returned to your account": money coming back from a purchase.
@@ -211,6 +254,7 @@ public enum RuleParser {
         // "USD 12.99 spent…" in a rupee ledger: not our currency; leave it empty so Needs input asks.
         if lower.contains(foreignRegex) { return nil }
         let plain = text.replacing(balanceRegex, with: " ").replacing(notMoneyRegex, with: " ")
+            .replacing(endingRegex, with: " ") // "Card ending 1007 is due": a card, not an amount
         return plain.matches(of: amountRegex).compactMap { m -> Decimal? in
             let digits = m.output[1].substring ?? ""
             // Skip account masks (XX1234, *4821) and long IDs, phone and reference numbers.

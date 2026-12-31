@@ -256,7 +256,7 @@ struct EditView: View {
     /// stays until you Save, which is how you confirm it.
     private var question: String {
         if draft.question == Refund.question { return Refund.question }
-        let missing = draft.missingInfo()
+        let missing = draft.missingInfo(checkCategory: original.needsInput) // a quiet "Other" isn't asked about
         return missing.isEmpty && Store.flags.contains(draft.question) ? draft.question : missing
     }
     private var isFlag: Bool { Store.flags.contains(question) }
@@ -297,7 +297,8 @@ struct EditView: View {
                     }
                     if let total = entry.splitTotal { LabeledContent("Your share of", value: money(total, code: entry.currency)) }
                 }
-                Section("Category") { CategoryGrid(selection: $entry.category) }
+                if entry.source == "sms" { messageSection }
+                if entry.kind != .transfer { Section("Category") { CategoryGrid(selection: $entry.category) } }
                 if entry.kind.needsPerson || !entry.person.isEmpty {
                     Section("Who") {
                         if !store.people.isEmpty { Chips(options: store.people, selection: $entry.person) }
@@ -310,7 +311,7 @@ struct EditView: View {
                     DisclosureGroup("More") {
                         DatePicker("Date", selection: $entry.date, displayedComponents: .date)
                         TextField("Note", text: $entry.note).focused($focus, equals: .note)
-                        LabeledContent("You typed") { Text(tagged(entry.raw)) }
+                        if entry.source != "sms" { LabeledContent("You typed") { Text(tagged(entry.raw)) } }
                     }
                 }
             }
@@ -334,6 +335,27 @@ struct EditView: View {
             .confirmationDialog("Discard your changes?", isPresented: $confirmDiscard, titleVisibility: .visible) {
                 Button("Discard Changes", role: .destructive) { dismiss() }
                 Button("Keep Editing", role: .cancel) {}
+            }
+        }
+    }
+
+    /// The bank's own words, so you can read what a payment was and set its category. A merged entry shows every text,
+    /// with a way to take the merge apart.
+    private var messageSection: some View {
+        let merged = original.also != nil, moved = original.kind == .transfer
+        return Section {
+            ForEach(Array(original.texts.enumerated()), id: \.offset) { Text(tagged($0.element)).font(.callout).textSelection(.enabled) }
+            if merged {
+                Button(moved ? "Not a Transfer" : "These Are Two Payments") {
+                    if changed { store.save(edit: draft, from: original) } // keep what you typed
+                    withAnimation(motion()) { store.separate(original.id) }
+                    dismiss()
+                }
+            }
+        } header: { Text(merged ? "Messages" : "Message") } footer: {
+            if merged {
+                Text(moved ? "Moved between your own accounts, so it isn't counted as spent or received. The button makes it two entries again."
+                           : "One payment, told by \(original.texts.count) messages and counted once. The button makes them separate entries.")
             }
         }
     }
@@ -389,6 +411,88 @@ struct EditView: View {
             Task { if let problem = await store.answer(id, with: typed) { store.error = problem } }
         }
         dismiss()
+    }
+}
+
+/// Past SMS entries that look wrong by today's rules. Every line starts ticked; nothing changes until you tap Apply.
+struct CleanupSheet: View {
+    let done: (Int) -> Void
+    @Environment(Store.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    @State private var items: [Cleanup.Item] = []
+    @State private var skipped = Set<UUID>()
+
+    private var chosen: [Cleanup.Item] { items.filter { !skipped.contains($0.id) } }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                group("Not a payment", "These are deleted.") { if case .remove = $0 { true } else { false } }
+                group("Same payment twice", "The two become one entry, counted once.") { if case .same = $0 { true } else { false } }
+                group("Own transfers", "The two become one Transfer, not counted as spent or received.") { if case .transfer = $0 { true } else { false } }
+                group("Money that came back", "Counted as spent until now. Each asks which purchase it was for.") { $0 == .refund }
+            }
+            .overlay {
+                if items.isEmpty {
+                    ContentUnavailableView("Nothing to clean up", systemImage: "checkmark.circle",
+                                           description: Text("Your past bank messages all look right."))
+                }
+            }
+            .navigationTitle("Clean Up")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button(items.isEmpty ? "Done" : "Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    if !items.isEmpty {
+                        Button("Apply \(chosen.count)") {
+                            let count = chosen.count
+                            withAnimation(motion()) { store.cleanUp(chosen) }
+                            dismiss(); done(count)
+                        }.bold().tint(accent).disabled(chosen.isEmpty)
+                    }
+                }
+            }
+        }
+        .onAppear { items = Cleanup.find(in: store.entries) }
+    }
+
+    @ViewBuilder private func group(_ title: String, _ note: String, _ fits: (Cleanup.Fix) -> Bool) -> some View {
+        let list = items.filter { fits($0.fix) }
+        if !list.isEmpty {
+            Section { ForEach(list) { line($0) } } header: { Text("\(title) (\(list.count))") } footer: { Text(note) }
+        }
+    }
+
+    private func line(_ item: Cleanup.Item) -> some View {
+        let on = !skipped.contains(item.id)
+        return Button { if on { skipped.insert(item.id) } else { skipped.remove(item.id) } } label: {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: on ? "checkmark.circle.fill" : "circle").font(.title3).foregroundStyle(on ? accent : subtle)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack {
+                        Text(item.entry.date.formatted(.dateTime.day().month(.abbreviated).locale(english))).font(.headline)
+                        Spacer()
+                        Text(item.entry.amount.map { money($0, code: item.entry.currency) } ?? "?").font(.headline.monospacedDigit())
+                    }
+                    Text(tagged(item.entry.raw)).font(.caption).foregroundStyle(subtle).lineLimit(3)
+                    if let reason = why(item.fix) { Text(reason).font(.caption.weight(.medium)).lineLimit(3) }
+                }
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+    }
+
+    private func why(_ fix: Cleanup.Fix) -> String? {
+        switch fix {
+        case .remove(let reason): "Looks like \(reason)"
+        case .same(let e): "Same as: \(e.raw)"
+        case .transfer(let e): "Other half: \(e.raw)"
+        case .refund: nil
+        }
     }
 }
 

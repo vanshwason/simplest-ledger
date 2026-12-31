@@ -4,6 +4,7 @@ public enum Kind: String, Codable, CaseIterable, Sendable {
     case expense, income, lent, borrowed
     case repaidToMe = "repaid_to_me"
     case repaidByMe = "repaid_by_me"
+    case transfer
 
     public var label: String {
         switch self {
@@ -13,11 +14,15 @@ public enum Kind: String, Codable, CaseIterable, Sendable {
         case .borrowed: return "Borrowed"
         case .repaidToMe: return "Got back"
         case .repaidByMe: return "Paid back"
+        case .transfer: return "Transfer"
         }
     }
 
     /// Money coming into your pocket.
     public var isIn: Bool { self == .income || self == .borrowed || self == .repaidToMe }
+
+    /// Money leaving your pocket. Moving it between your own accounts is neither in nor out.
+    public var isOut: Bool { !isIn && self != .transfer }
 
     /// Kinds that only make sense with another person.
     public var needsPerson: Bool { self == .lent || self == .borrowed || self == .repaidToMe || self == .repaidByMe }
@@ -52,6 +57,8 @@ public struct Entry: Codable, Identifiable, Equatable, Sendable {
     public var refundFor: UUID?
     /// Currency of the amount, e.g. "USD". nil means the ledger's own currency (entries saved before currencies).
     public var currency: String?
+    /// Other SMS about the same payment, or the other half of a transfer, kept whole so a merge can be undone.
+    public var also: [Entry]?
 
     public struct RefundNote: Codable, Equatable, Sendable {
         public var date: Date, amount: Decimal, text: String

@@ -1,0 +1,61 @@
+import Foundation
+
+/// Finds past SMS entries that today's rules would read differently. Only suggests: nothing changes until you apply it.
+public enum Cleanup {
+    public enum Fix: Equatable, Sendable {
+        case remove(reason: String)
+        case refund             // a reversal that was counted as spent
+        case same(as: Entry)    // a second telling of this payment
+        case transfer(with: Entry)
+    }
+    public struct Item: Identifiable, Equatable, Sendable {
+        public let entry: Entry, fix: Fix
+        public var id: UUID { entry.id }
+    }
+
+    public static func find(in entries: [Entry]) -> [Item] {
+        var items: [Item] = [], kept: [Entry] = []
+        for e in entries.filter({ $0.source == "sms" }).sorted(by: { $0.date < $1.date }) {
+            let untouched = e.also == nil && e.refunded == nil && e.splitTotal == nil && e.kind != .transfer
+            if untouched, let reason = MessageFilter.ignoreReason(e.raw) {
+                items.append(Item(entry: e, fix: .remove(reason: reason))); continue
+            }
+            if untouched, e.kind == .expense, RuleParser.isRefund(e.raw) {
+                items.append(Item(entry: e, fix: .refund)); continue
+            }
+            let recent = Array(kept.reversed().prefix { gap($0, e) <= Transfer.sureWindow })
+            if untouched, let first = Same.payment(e, in: recent) {
+                items.append(Item(entry: e, fix: .same(as: first)))
+                replace(Same.merged(first, with: e), in: &kept)
+            } else if untouched, let half = Transfer.match(e, in: recent) {
+                items.append(Item(entry: e, fix: .transfer(with: half)))
+                replace(Transfer.merged(half, with: e), in: &kept)
+            } else { kept.append(e) }
+        }
+        return items
+    }
+
+    /// The ledger with the chosen fixes made. Entries are looked up again, so an edit made meanwhile isn't lost.
+    public static func apply(_ items: [Item], to entries: [Entry]) -> [Entry] {
+        var list = entries
+        func join(_ first: Entry, _ i: Int, _ merge: (Entry, Entry) -> Entry) {
+            guard let f = list.firstIndex(where: { $0.id == first.id }), f != i else { return }
+            list[f] = merge(list[f], list[i])
+            list.remove(at: i)
+        }
+        for item in items {
+            guard let i = list.firstIndex(where: { $0.id == item.id }) else { continue }
+            switch item.fix {
+            case .remove: list.remove(at: i)
+            case .refund: list[i].kind = .income
+            case .same(let first): join(first, i, Same.merged)
+            case .transfer(let half): join(half, i, Transfer.merged)
+            }
+        }
+        return list
+    }
+
+    private static func replace(_ e: Entry, in list: inout [Entry]) {
+        if let i = list.firstIndex(where: { $0.id == e.id }) { list[i] = e }
+    }
+}

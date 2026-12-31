@@ -20,7 +20,7 @@ struct AddToLedgerIntent: AppIntent {
         }
         if entry.needsInput { Alerts.needsInput(entry, buttons: Store.shared.topCategories(2)) }
         let amount = entry.amount.map { money($0, code: entry.currency) } ?? "an amount to check"
-        return .result(dialog: "Added \(amount) · \(entry.category)\(entry.needsInput ? " (needs input)" : "")")
+        return .result(dialog: "Added \(amount) · \(entry.kind == .transfer ? entry.kind.label : entry.category)\(entry.needsInput ? " (needs input)" : "")")
     }
 }
 

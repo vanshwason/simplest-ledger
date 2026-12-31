@@ -102,30 +102,104 @@ final class Store {
         lastMessageAt = Date() // the automation works, whatever the message turns out to be
         lastSkip = nil
         guard !clean.isEmpty else { lastSkip = "empty"; return nil }
-        if let reason = MessageFilter.ignoreReason(clean, sender: sender) { lastSkip = reason; return nil } // OTPs, failed payments, ads…
+        let trusted = MessageFilter.isBankSender(sender)
+        if let reason = MessageFilter.ignoreReason(clean, sender: sender) { // OTPs, failed payments, ads…
+            lastSkip = reason
+            if reason == MessageFilter.cardBill, trusted { noteCardBill(clean) }
+            return nil
+        }
         // A flood of texts (a prank, an SMS bomber) stops at 60 an hour instead of filling the ledger.
         let hourAgo = Date().addingTimeInterval(-3600)
         guard entries.lazy.filter({ $0.source == "sms" && $0.date > hourAgo }).count < 60 else {
             lastSkip = "one of too many messages this hour"; return nil
         }
         func isRepeat() -> Bool {
-            reading.contains(clean) || entries.contains { $0.raw == clean && Date().timeIntervalSince($0.date) < 600 }
+            reading.contains(clean) || entries.contains { e in
+                ([e] + (e.also ?? [])).contains { $0.raw == clean && Date().timeIntervalSince($0.date) < 600 }
+            }
         }
         guard !isRepeat() else { lastSkip = "already added"; return nil }
         reading.insert(clean)
         defer { reading.remove(clean) }
-        var entry = await SmartParser.parse(clean)
-        entry.source = "sms"
+        var entry = await SmartParser.parse(clean, sms: true)
+        entry.trip = activeTrip
+        if entry.currency == nil { entry.currency = currency }
         // A shop you've categorized before keeps that category.
         if let category = Shop.lastCategory(for: entry, in: entries) {
             entry.category = category
             entry.question = entry.missingInfo()
         }
         if Refund.isRefund(entry), !prepareRefund(&entry) { lastSkip = "a refund that was already taken off its purchase"; return nil }
+        // Only a bank's or shop's sender ID may join an entry already here: a stranger's text never hides a payment.
+        if trusted {
+            if let first = Same.payment(entry, in: entries) {
+                update(Same.merged(first, with: entry))
+                lastSkip = "the same payment, already counted"
+                return nil
+            }
+            if let half = Transfer.match(entry, in: entries) {
+                update(Transfer.merged(half, with: entry))
+                lastSkip = "moved between your own accounts, so it isn't counted as spent or received"
+                return nil
+            }
+            if let bill = cardBills.first(where: { Transfer.paysBill(entry, $0) }) {
+                cardBills.removeAll { $0.id == bill.id }
+                entry = Transfer.merged(entry, with: bill)
+            }
+        }
         // Anyone can text you; a message from a phone number or email isn't added silently.
-        if !MessageFilter.isBankSender(sender), entry.question.isEmpty { entry.question = MessageFilter.unknownSenderQuestion }
+        if !trusted, entry.question.isEmpty { entry.question = MessageFilter.unknownSenderQuestion }
         add(entry)
         return entry
+    }
+
+    /// Card "payment received" texts still waiting for the bank debit that paid them (it can come later), for 2 days.
+    private var cardBills: [Entry] = Store.savedCardBills() {
+        didSet { UserDefaults.standard.set(try? JSONEncoder().encode(cardBills), forKey: "cardBills") }
+    }
+
+    private static func savedCardBills() -> [Entry] {
+        UserDefaults.standard.data(forKey: "cardBills").flatMap { try? JSONDecoder().decode([Entry].self, from: $0) } ?? []
+    }
+
+    /// The card got its money. The bank's debit for it isn't spending: the card's own spends are already counted.
+    private func noteCardBill(_ text: String) {
+        var bill = RuleParser.parse(text)
+        bill.kind = .income; bill.source = "sms"; bill.question = ""
+        if bill.currency == nil { bill.currency = currency }
+        guard bill.amount != nil, !entries.contains(where: { $0.texts.contains(text) }) else { return }
+        if let out = Transfer.paid(bill, in: entries) {
+            update(Transfer.merged(out, with: bill))
+        } else {
+            cardBills = cardBills.filter { $0.raw != text && Date().timeIntervalSince($0.date) < 48 * 3600 } + [bill]
+        }
+    }
+
+    /// "These are two payments" or "Not a transfer": puts back everything a merge joined.
+    func separate(_ id: UUID) {
+        guard let i = entries.firstIndex(where: { $0.id == id }) else { return }
+        entries.replaceSubrange(i...i, with: entries[i].separated())
+        save()
+    }
+
+    /// Makes the clean-up fixes you kept. Undo puts every touched entry back.
+    func cleanUp(_ items: [Cleanup.Item]) {
+        var touched = Set(items.map(\.id))
+        for item in items {
+            switch item.fix {
+            case .same(let e), .transfer(let e): touched.insert(e.id)
+            case .remove, .refund: break
+            }
+        }
+        lastDeleted = entries.filter { touched.contains($0.id) }
+        entries = Cleanup.apply(items, to: entries)
+        for item in items where item.fix == .refund {
+            guard var e = entries.first(where: { $0.id == item.id }) else { continue }
+            entries.removeAll { $0.id == e.id }
+            if prepareRefund(&e) { entries.append(e) } // now asks which purchase it was for
+        }
+        Alerts.clear(Array(touched))
+        save()
     }
 
     /// A refund never changes a purchase by itself: it waits in Needs input with its likely purchase suggested,
@@ -235,7 +309,7 @@ final class Store {
         update(e)
     }
 
-    /// The last delete, so it can be undone for a few seconds.
+    /// The last delete or clean-up, so it can be undone for a few seconds.
     private(set) var lastDeleted: [Entry] = []
 
     /// Deleting a split bill also deletes the friends' shares of it.
@@ -248,6 +322,8 @@ final class Store {
     }
 
     func undoDelete() {
+        let back = Set(lastDeleted.map(\.id)) // a clean-up also changes entries it keeps: those go back as they were
+        entries.removeAll { back.contains($0.id) }
         entries += lastDeleted; lastDeleted = []; save()
     }
 

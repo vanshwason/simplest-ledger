@@ -34,7 +34,7 @@ final class AccessibilityStringsTests: XCTestCase {
 
     /// Kind labels are the first words VoiceOver reads in a row (LedgerApp.swift:529) and carry in/out meaning without colour.
     func testKindLabelsCarryDirectionWithoutColour() {
-        XCTAssertEqual(Kind.allCases.map(\.label), ["Spent", "Received", "Lent", "Borrowed", "Got back", "Paid back"])
+        XCTAssertEqual(Kind.allCases.map(\.label), ["Spent", "Received", "Lent", "Borrowed", "Got back", "Paid back", "Transfer"])
         XCTAssertEqual(Kind.allCases.filter(\.isIn), [.income, .borrowed, .repaidToMe])
     }
 

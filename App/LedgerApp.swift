@@ -66,6 +66,7 @@ struct ContentView: View {
     @State private var noticeChips: [String] = []
     @State private var showHelp = false
     @State private var showSMS = false
+    @State private var showCleanup = false
     @State private var showScanner = false
     @State private var showPhotos = false
     @State private var photoItem: PhotosPickerItem?
@@ -175,6 +176,26 @@ struct ContentView: View {
         }
     }
 
+    /// A month: one section per ten days, the first one carrying the month's name and what you spent in it.
+    private func monthRows(_ month: Periods.Month) -> some View {
+        ForEach(month.parts) { part in
+            Section {
+                ForEach(part.entries) { e in
+                    Group {
+                        if editMode.isEditing { EntryRow(entry: e) } // tap selects while selecting
+                        else { Button { editing = e } label: { EntryRow(entry: e) }.tint(.primary) }
+                    }
+                        .matchedTransitionSource(id: e.id, in: zoom) // the edit sheet zooms out of this row
+                        .contextMenu { rowMenu(e) } // long-press actions
+                }
+                // Swipe-to-delete off while selecting, so rows show only the checkmark.
+                .onDelete(perform: editMode.isEditing ? nil : { offsets in delete(offsets.map { part.entries[$0].id }) })
+            } header: {
+                PeriodHeader(month: month, part: part)
+            }
+        }
+    }
+
     /// The list with its toolbar and sheets; `body` adds the file pickers and dialogs (split so it type-checks).
     private var content: some View {
             List(selection: $selection) {
@@ -189,16 +210,7 @@ struct ContentView: View {
                         .transition(barTransition)
                 }
 
-                ForEach(shown) { e in
-                    Group {
-                        if editMode.isEditing { EntryRow(entry: e) } // tap selects while selecting
-                        else { Button { editing = e } label: { EntryRow(entry: e) }.tint(.primary) }
-                    }
-                        .matchedTransitionSource(id: e.id, in: zoom) // the edit sheet zooms out of this row
-                        .contextMenu { rowMenu(e) } // long-press actions
-                }
-                // Swipe-to-delete off while selecting, so rows show only the checkmark.
-                .onDelete(perform: editMode.isEditing ? nil : { offsets in delete(offsets.map { shown[$0].id }) })
+                ForEach(Periods.months(shown)) { monthRows($0) }
 
                 // A row, not an overlay: an overlay centers on the screen and slides onto the filter when the keyboard opens.
                 if store.entries.isEmpty && queue.isEmpty && scanning == nil {
@@ -250,7 +262,7 @@ struct ContentView: View {
                 suggestion = Suggest.forInput(input, entries: store.entries, activeTrip: store.activeTrip)
             }
             .onChange(of: showStatement || editing != nil || showPicker || splitting != nil || editMode.isEditing
-                      || showSMS || showHelp) { _, open in
+                      || showSMS || showHelp || showCleanup) { _, open in
                 if open { inputFocused = false }
             }
             // A second split line opens its sheet once the first is done.
@@ -311,6 +323,9 @@ struct ContentView: View {
         NavigationStack {
             content
             .sheet(isPresented: $showSMS) { SMSSetupSheet() }
+            .sheet(isPresented: $showCleanup) {
+                CleanupSheet { n in show("Cleaned up \(n) \(n == 1 ? "entry" : "entries")", undo: true) }
+            }
             .sheet(isPresented: $showHelp) { HelpSheet { input = $0; notice = nil; showHelp = false; inputFocused = true } }
             .fileImporter(isPresented: $showPicker,
                           allowedContentTypes: pickerMode == .folder ? [.folder] : [.commaSeparatedText, .plainText]) { result in
@@ -359,8 +374,9 @@ struct ContentView: View {
             .onChange(of: store.openEntry, initial: true) { _, id in
                 guard let id, let e = store.entries.first(where: { $0.id == id }) else { return }
                 store.openEntry = nil
-                let busy = showStatement || splitting != nil || showSMS || showHelp || editing != nil || showIntro
+                let busy = showStatement || splitting != nil || showSMS || showHelp || showCleanup || editing != nil || showIntro
                 showStatement = false; splitting = nil; showSMS = false; showHelp = false; editing = nil; showIntro = false
+                showCleanup = false
                 if busy { Task { try? await Task.sleep(for: .milliseconds(500)); editing = e } } else { editing = e }
             }
             .task {
@@ -386,7 +402,9 @@ struct ContentView: View {
         showStatement = args.contains("-statement")
         showSMS = args.contains("-sms-setup")
         if args.contains("-edit-first") { editing = store.entries.first(where: \.needsInput) ?? store.entries.first }
-        if let i = args.firstIndex(of: "-sms"), i + 1 < args.count { _ = await store.addFromMessage(args[i + 1]) }
+        for i in args.indices where args[i] == "-sms" && i + 1 < args.count { _ = await store.addFromMessage(args[i + 1]) }
+        showCleanup = args.contains("-cleanup")
+        if args.contains("-edit-merged") { editing = store.entries.first { $0.also != nil } }
         if let i = args.firstIndex(of: "-prefill"), i + 1 < args.count { input = args[i + 1] }
     }
     #endif
@@ -437,6 +455,7 @@ struct ContentView: View {
             Button { showHelp = true } label: { Label("What Can I Type?", systemImage: "questionmark.circle") }
             Button { showSMS = true } label: { Label("Read Bank SMS…", systemImage: "message.badge") }
             Button { animate { editMode = .active } } label: { Label("Select Entries", systemImage: "checkmark.circle") }
+            Button { showCleanup = true } label: { Label("Clean Up Past Messages…", systemImage: "checklist") }
             if store.activeTrip == nil {
                 Button { tripName = ""; askTripName = true } label: { Label("Start a Trip…", systemImage: "suitcase") }
             } else {
@@ -712,19 +731,53 @@ struct PendingSplit: Identifiable {
     var target: Entry
 }
 
+/// "DECEMBER 2026 … Spent ₹62,410" above a month's first group, then "21 – 31 Dec" above each.
+struct PeriodHeader: View {
+    let month: Periods.Month
+    let part: Periods.Part
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if part.id == month.parts.first?.id {
+                let line = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout())
+                line {
+                    Text(month.start.formatted(.dateTime.month(.wide).year().locale(english))).textCase(.uppercase)
+                    if !typeSize.isAccessibilitySize { Spacer() }
+                    Text("Spent \(money(month.spent))").monospacedDigit().contentTransition(.numericText())
+                        .accessibilityLabel("Spent \(spoken(month.spent))")
+                }
+                .font(.headline).foregroundStyle(.primary)
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isHeader)
+            }
+            Text("\(part.from) – \(part.to) \(month.start.formatted(.dateTime.month(.abbreviated).locale(english)))")
+                .font(.subheadline).foregroundStyle(subtle)
+                .accessibilityLabel("\(part.from) to \(part.to) \(month.start.formatted(.dateTime.month(.wide).locale(english)))")
+                .accessibilityAddTraits(.isHeader)
+        }
+        .textCase(nil)
+    }
+}
+
 struct EntryRow: View {
     let entry: Entry
     @ScaledMetric(relativeTo: .title3) private var icon = 40
     @Environment(\.dynamicTypeSize) private var typeSize
 
-    /// For SMS: who was paid ("To Blinkit"), not the bank's opening words.
+    /// For SMS: who it was with ("To Blinkit", "To a/c ••1614", "••416 → ••2416"), not the bank's opening words.
     private var text: String {
-        entry.source == "sms" ? (Shop.payee(entry.raw).map { "To \($0)" } ?? entry.displayText) : entry.displayText
+        guard entry.source == "sms" else { return entry.displayText }
+        if let route = Transfer.route(entry) { return "Moved \(route)" }
+        let toOrFrom = entry.kind.isIn ? "From" : "To"
+        if let name = entry.texts.lazy.compactMap({ Shop.payee($0) }).first { return "\(toOrFrom) \(name)" }
+        return Account.named(in: entry.raw).other.map { "\(toOrFrom) a/c ••\($0)" } ?? entry.displayText
     }
 
     /// What the details line shows, and what VoiceOver says instead of the emoji.
     private var details: [(shown: String, spoken: String)] {
-        [(entry.source == "sms" ? "📩 SMS" : "", "from SMS"), (entry.category, entry.category), (entry.method, entry.method),
+        [(entry.source == "sms" ? "📩 SMS" : "", "from SMS"),
+         (entry.kind == .transfer ? "" : entry.category, entry.category), (entry.method, entry.method),
          (entry.trip.map { "🧳 \($0)" } ?? "", entry.trip.map { "trip \($0)" } ?? ""),
          (entry.date.formatted(.dateTime.day().month().year().locale(english)), entry.date.formatted(date: .long, time: .omitted))]
             .filter { !$0.shown.isEmpty }
@@ -732,7 +785,7 @@ struct EntryRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-        Text(RuleParser.emoji(for: entry.category)) // category icon; the category name is in the text below
+        Text(entry.kind == .transfer ? "🔁" : RuleParser.emoji(for: entry.category)) // category icon; the category name is in the text below
             .font(.title3)
             .frame(width: icon, height: icon)
             .background(.fill.tertiary, in: .rect(cornerRadius: 10))
@@ -753,6 +806,9 @@ struct EntryRow: View {
                 .font(.caption).foregroundStyle(subtle)
                 .accessibilityLabel(details.map { $0.spoken }.joined(separator: ", "))
             Text(tagged(text)).font(.caption).foregroundStyle(subtle).lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
+            if entry.also != nil, entry.kind != .transfer {
+                Text("\(entry.texts.count) messages, counted once").font(.caption).foregroundStyle(subtle)
+            }
             if let total = entry.splitTotal {
                 Text("Your share of \(money(total, code: entry.currency))").font(.caption).foregroundStyle(subtle)
             }

@@ -30,16 +30,22 @@ struct AIEntry {
 /// On the main actor, so it reads the ledger's currency where the app sets it; the model call itself still runs elsewhere.
 @MainActor
 enum SmartParser {
-    static func parse(_ text: String) async -> Entry {
+    /// `sms`: a bank or shop text. Its own words decide the type and category; the model only fills what they leave open.
+    static func parse(_ text: String, sms: Bool = false) async -> Entry {
         var entry = RuleParser.parse(text)
+        if sms { entry.source = "sms" }
+        var guess: String?
         if SystemLanguageModel.default.isAvailable, let ai = try? await ask(text) {
             // An amount in another currency stays empty for you to fill in; the model would copy it as is.
             if entry.amount == nil, ai.amount > 0, !text.lowercased().contains(RuleParser.foreignRegex) {
                 entry.amount = Decimal(string: String(ai.amount))
             }
             // A refund or reversal the rules caught stays money in; the model reads "transaction of INR…" as spent.
-            if !Refund.isRefund(entry) { entry.kind = Kind(rawValue: ai.kind) ?? entry.kind }
-            if !entry.kind.needsPerson, ai.category != "Other" || entry.category == "Other" { entry.category = ai.category }
+            if sms {
+                if !Refund.isRefund(entry), !RuleParser.saysDirection(text), ai.kind == "income" { entry.kind = .income }
+                guess = ai.category
+            } else if !Refund.isRefund(entry) { entry.kind = Kind(rawValue: ai.kind) ?? entry.kind }
+            if !sms, !entry.kind.needsPerson, ai.category != "Other" || entry.category == "Other" { entry.category = ai.category }
             if entry.method.isEmpty, ai.method != "Unknown" { entry.method = ai.method }
             if !ai.person.isEmpty, entry.kind.needsPerson { entry.person = ai.person } // "to VPA test@ybl" isn't a person
             entry.note = ai.note
@@ -49,14 +55,15 @@ enum SmartParser {
                 entry.note = ai.english
             }
         }
-        entry.question = entry.missingInfo()
+        var ask = true
+        if sms { (entry.category, ask) = RuleParser.messageCategory(text, kind: entry.kind, guess: guess) }
+        entry.question = entry.missingInfo(checkCategory: ask)
         return entry
     }
 
     /// What an SMS would become, without saving it: the same reading, shop memory and refund check as a real one.
     static func preview(_ text: String, store: Store) async -> Entry {
-        var entry = await parse(text)
-        entry.source = "sms"
+        var entry = await parse(text, sms: true)
         if let category = Shop.lastCategory(for: entry, in: store.entries) { entry.category = category; entry.question = entry.missingInfo() }
         if Refund.isRefund(entry) { _ = store.prepareRefund(&entry) }
         return entry

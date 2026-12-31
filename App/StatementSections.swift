@@ -22,11 +22,13 @@ struct StatementSections: View {
                 }
                 .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 12, trailing: 16))
             }
+            if s.moved > 0 { row("Moved between your accounts", money(s.moved)).foregroundStyle(subtle) }
             ForEach(s.otherCurrencies) { o in
                 row("Also spent in \(o.name)", money(o.amount, code: o.name)).foregroundStyle(subtle)
             }
         } footer: {
             if !s.otherCurrencies.isEmpty { Text("Amounts in other currencies aren't added to the totals.") }
+            else if s.moved > 0 { Text("Money moved between your own accounts isn't spent or received.") }
         }
         if !s.needsInput.isEmpty {
             Section {
@@ -88,7 +90,7 @@ struct StatementSections: View {
                     ForEach(s.entries) { e in
                         HStack {
                             VStack(alignment: .leading) {
-                                Text(e.category.isEmpty ? e.kind.label : e.category)
+                                Text(e.category.isEmpty || e.kind == .transfer ? e.kind.label : e.category)
                                 Text(e.date.formatted(.dateTime.day().month(.abbreviated).locale(english)) + " · " + e.kind.label)
                                     .font(.caption).foregroundStyle(subtle)
                             }

@@ -33,6 +33,7 @@ public enum MessageFilter {
     static let failWords: Set<String> = ["declined", "failed", "unsuccessful", "rejected", "failure", "unsuccessfull"]
     /// "will be debited", "to be credited", "if debited": money that hasn't moved.
     static let futureRegex = try! Regex(#"(?:will\s+be|to\s+be|shall\s+be|would\s+be|if|once)\s+(?:\w+\s+)?(?:debited|credited|refunded|reversed|deducted|charged|paid)"#).ignoresCase()
+    static let beneficiary = try! Regex(#"credited\s+to\s+(?:the\s+|your\s+)?beneficiary"#).ignoresCase()
     static let otpWords = try! Regex(#"\b(?:otp|otps|one[- ]?time\s+pass(?:word|code)|passcode|verification\s+code)\b"#).ignoresCase()
 
     /// Since May 2025 Indian senders end in -P (promotional), -S (service), -T (transactional) or -G (government).
@@ -51,6 +52,19 @@ public enum MessageFilter {
         let digits = s.filter(\.isNumber).count
         if s.allSatisfy({ $0.isNumber || "+ -()".contains($0) }) { return digits <= 6 } // short codes like 57575 are services
         return s.contains(where: \.isLetter)
+    }
+
+    public static let cardBill = "a card bill payment (your spends are already counted)"
+    /// "Rs.1,100 off coupon received! Your code is DEALRUSH, valid only for 6 hours": two of these make an ad.
+    static let adSigns = [#"\bcoupon|\bvoucher|promo\s*code"#, #"\d\s*%?\s*off\b"#, #"\bup\s?to\s+(?:rs|inr|₹|\d)"#,
+                          #"\bcode\s+is\b|\buse\s+code\b|\bcode:"#, #"\bvalid\s+(?:only|till|for|upto)\b"#, #"\bshop\s+now\b|\bhurry\b"#]
+        .map { try! Regex($0).ignoresCase() }
+
+    /// The card saying it got your money: "We have received your payment of Rs 9,301 on Card ending 1007".
+    static func isCardBill(_ t: String, _ w: Set<String>) -> Bool {
+        if t.contains("received towards") || t.contains("payment towards your") { return true }
+        return w.contains("payment") && w.contains("card") && !w.isDisjoint(with: ["received", "credited"])
+            && w.isDisjoint(with: ["debited", "spent", "refund", "refunded", "reversed", "reversal", "order", "from", "via", "using"])
     }
 
     /// Why the message should be skipped, or nil if it's a real transaction.
@@ -72,10 +86,16 @@ public enum MessageFilter {
                 return "a payment that hasn't happened yet"
             }
             if any(["requested money", "has requested", "collect request"]) { return "a payment request" }
+            if w.contains("due") { return "a payment reminder" }
             if any(["eligible", "pre-approved", "apply now", "offer", "congratulations"]) { return "an offer" }
         }
         if any(["amt due", "amount due", "min due", "minimum due"]) || (any(["statement"]) && !done) { return "a card statement" }
-        if any(["received towards", "payment towards your"]) { return "a card bill payment (your spends are already counted)" }
+        if isCardBill(now, w) { return cardBill }
+        // An ad says "received" too, but names no account and no money leaving it.
+        if !t.contains(maskRegex), w.isDisjoint(with: ["debited", "spent", "paid", "charged", "deducted", "sent"]),
+           adSigns.filter({ t.contains($0) }).count >= 2 { return "an offer" }
+        // The second text of a NEFT or IMPS you sent: "credited to the beneficiary".
+        if w.isDisjoint(with: ["debited", "deducted"]), now.contains(beneficiary) { return "the confirmation of a transfer that was already counted" }
         return nil
     }
 }

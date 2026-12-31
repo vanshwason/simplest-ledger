@@ -21,7 +21,7 @@ Amount, category and payment method are filled in for you. English, Hindi or Hin
 <tr>
 <td><img src="docs/screenshots/sms-entry.png" width="280" alt="Expense added from a bank SMS"></td>
 <td><h3>📩 Bank SMS, added for you</h3>
-A UPI or card debit arrives and it's in your ledger, tagged <b>SMS</b>. OTPs, offers and failed payments are skipped. Any bank, any currency. <a href="#-bank-sms-setup-once-1-minute">One-time setup</a>.</td>
+A UPI or card debit arrives and it's in your ledger, tagged <b>SMS</b>. OTPs, offers and failed payments are skipped. A shop's text and your bank's text about the same payment count once, and money moved between your own accounts isn't counted as spent. Any bank, any currency. <a href="#-bank-sms-setup-once-1-minute">One-time setup</a>.</td>
 </tr>
 <tr>
 <td><img src="docs/screenshots/split.png" width="280" alt="Split confirmation"><br><img src="docs/screenshots/after-split.png" width="280" alt="After the split"></td>

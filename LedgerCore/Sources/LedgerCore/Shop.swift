@@ -10,11 +10,11 @@ public enum Shop {
         "regards", "debit", "withdrawn", "withdrawal", "deducted", "charged", "transferred", "payment", "received", "update",
         "hsbc", "citi", "indusind", "sbicard", "rbl", "bandhan", "amex", "visa", "mastercard", "rupay", "wallet", "sbiinb",
         "dispute", "mob", "mobile", "banking", "net", "vpa", "acct", "dear", "user", "refno", "kindly", "beneficiary",
-        "payee", "your", "card", "ending", "india", "pvt", "ltd", "limited", "private", "online"]
+        "payee", "your", "card", "ending", "india", "pvt", "ltd", "limited", "private", "online", "convert"]
 
     /// "to VPA blinkit@ybl", "trf to UBER INDIA", "at AMAZON PAY IN", "; BLINKIT credited", "Info: BIL*ONL*ELECTRICITY":
-    /// where a bank text names who was paid. The rest of a bank text is the bank's own wording.
-    static let payeeRegex = try! Regex(#"([a-z][\w.\-]*)@[a-z]+|(?:\bto|\bat|\btowards|\binfo:?|\bfrom|\bfor)\s+(?:vpa\s+)?([a-z][\w&*.\-]*(?:\s+[a-z][\w&*.\-]*){0,2})|;\s*([a-z][\w ]{2,30}?)\s+credited"#).ignoresCase()
+    /// "on 20-Nov-26 on YOUTUBE CYBS" (ICICI cards): where a bank text names who was paid. The rest of a bank text is the bank's own wording.
+    static let payeeRegex = try! Regex(#"([a-z][\w.\-]*)@[a-z]+|(?:\bto|\bat|\btowards|\binfo:?|\bfrom|\bfor)\s+(?:vpa\s+)?([a-z][\w&*.\-]*(?:\s+[a-z][\w&*.\-]*){0,2})|;\s*([a-z][\w ]{2,30}?)\s+credited|\d-[a-z]{3}-\d{2,4}\s+on\s+([a-z][\w&*.\-]*(?:\s+[a-z][\w&*.\-]*){0,2})"#).ignoresCase()
 
     /// Letter-only words that can name a shop. Reference numbers are left out: they never repeat.
     /// In a bank text only the payee counts, so "Dear UPI user … Refno" never ties two different shops together.
@@ -22,7 +22,7 @@ public enum Shop {
         let lower = text.lowercased()
         let bank = lower.contains("a/c") || lower.contains("acct") || ["account", "card", "upi", "vpa", "refno"].contains { lower.contains($0) }
         let source = bank ? lower.matches(of: payeeRegex).map { m in
-            [1, 2, 3].compactMap { i in m.output[i].substring.map(String.init) }.joined(separator: " ")
+            (1...4).compactMap { i in m.output[i].substring.map(String.init) }.joined(separator: " ")
         }.joined(separator: " ") : text
         return Refund.marks(source).filter { $0.allSatisfy(\.isLetter) && !boilerplate.contains($0) }
     }
@@ -31,10 +31,15 @@ public enum Shop {
     public static func payee(_ text: String) -> String? {
         let lower = text.lowercased()
         for m in lower.matches(of: payeeRegex) {
-            for i in [1, 2, 3] {
+            for i in 1...4 {
                 guard let found = m.output[i].substring else { continue }
-                let phrase = String(found).trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
-                if !words(phrase).isEmpty { return phrase.capitalized }
+                // "at MYNTRA on 22-11", "towards AMAZON using ICICI": the name ends there.
+                let all = found.split(separator: " ").drop { ["your", "the", "my"].contains($0) } // "for your Swiggy order"
+                let name = all.dropFirst().firstIndex { ["on", "via", "using", "from", "for", "avl"].contains($0) }.map { all[..<$0] } ?? all
+                let phrase = name.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+                // "TATA1MGHEALTHCARE", "ONE97COMMUNICATIONS": a name with digits in it, not a reference number.
+                let mixed = phrase.prefix { $0.isLetter }.count >= 3 && phrase.split(separator: " ")[0].contains(where: \.isNumber)
+                if mixed || !words(phrase).isEmpty { return phrase.capitalized }
             }
         }
         return nil
