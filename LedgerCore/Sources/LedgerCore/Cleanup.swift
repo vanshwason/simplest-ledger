@@ -20,7 +20,8 @@ public enum Cleanup {
             if untouched, let reason = MessageFilter.ignoreReason(e.raw) {
                 items.append(Item(entry: e, fix: .remove(reason: reason))); continue
             }
-            if untouched, e.kind == .expense, RuleParser.isRefund(e.raw) {
+            // ₹0 is a purchase whose refund already came off it, with the refund text kept under it.
+            if untouched, e.kind == .expense, e.amount != 0, RuleParser.isRefund(e.raw) {
                 items.append(Item(entry: e, fix: .refund)); continue
             }
             let recent = Array(kept.reversed().prefix { gap($0, e) <= Transfer.sureWindow })

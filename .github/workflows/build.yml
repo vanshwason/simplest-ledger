@@ -43,11 +43,24 @@ jobs:
         with:
           name: SimplestLedger-ipa
           path: SimplestLedger.ipa
+
+  # The simulator runs go side by side with the build, each on its own Mac.
+  simulator:
+    runs-on: macos-26
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Build for the simulator
+        run: |
+          brew install xcodegen && xcodegen generate
+          xcodebuild -project Ledger.xcodeproj -scheme Ledger -configuration Debug -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath simbuild build -quiet
+          mkdir -p shots
       - name: Run in iPhone Simulator, type entries, screenshot
         # Windows can't run the simulator, so this is the "test it here" step. Apple Intelligence is not available here, so it uses the keyword parser.
         run: |
-          xcodebuild -project Ledger.xcodeproj -scheme Ledger -configuration Debug -sdk iphonesimulator \
-            -destination 'generic/platform=iOS Simulator' -derivedDataPath simbuild build -quiet
           DEVICE=$(xcrun simctl list devices available | grep -m1 -E "iPhone [0-9]+ Pro \(" | grep -oE '[0-9A-F-]{36}')
           xcrun simctl boot "$DEVICE" && xcrun simctl bootstatus "$DEVICE" -b
           xcrun simctl install "$DEVICE" simbuild/Build/Products/Debug-iphonesimulator/Ledger.app
@@ -56,7 +69,6 @@ jobs:
           for KEY in DidShowContinuousPathIntroduction KeyboardDidShowProductivityTutorial DidShowGestureKeyboardIntroduction; do
             xcrun simctl spawn "$DEVICE" defaults write com.apple.keyboard.preferences $KEY -bool true
           done
-          mkdir -p shots
           xcrun simctl launch "$DEVICE" app.simple.ledger -intro && sleep 6
           xcrun simctl io "$DEVICE" screenshot shots/0-intro.png
           xcrun simctl terminate "$DEVICE" app.simple.ledger
@@ -118,8 +130,27 @@ jobs:
           xcrun simctl ui "$DEVICE" appearance dark
           xcrun simctl launch "$DEVICE" app.simple.ledger -no-keyboard -no-alerts && sleep 6
           xcrun simctl io "$DEVICE" screenshot shots/3-dark.png
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: simulator-screenshots
+          path: shots
+
+  small-screen:
+    runs-on: macos-26
+    timeout-minutes: 50
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Build for the simulator
+        run: |
+          brew install xcodegen && xcodegen generate
+          xcodebuild -project Ledger.xcodeproj -scheme Ledger -configuration Debug -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath simbuild build -quiet
+          mkdir -p shots
       - name: Small screen (iPhone SE)
-        continue-on-error: true
         run: |
           SE=$(xcrun simctl list devices available | grep -m1 "iPhone SE" | grep -oE '[0-9A-F-]{36}' || true)
           [ -n "$SE" ] || SE=$(xcrun simctl create "SE" com.apple.CoreSimulator.SimDeviceType.iPhone-SE-3rd-generation)
@@ -143,12 +174,12 @@ jobs:
       - uses: actions/upload-artifact@v5
         if: always()
         with:
-          name: simulator-screenshots
+          name: simulator-screenshots-se
           path: shots
 
   # Runs only after the tests and simulator run pass, so a broken build never reaches SideStore users.
   release:
-    needs: build
+    needs: [build, simulator, small-screen]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:

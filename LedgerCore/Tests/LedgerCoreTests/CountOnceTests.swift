@@ -27,6 +27,12 @@ final class CountOnceTests: XCTestCase {
         XCTAssertNil(Same.payment(sms(bank.raw, min: 45), in: [shop])) // too far apart
     }
 
+    func testGatewayThenCard() {
+        let gateway = sms("Transaction No. 32573112999 for Rs. 999.00 done for BLOOMS SERVICES PRIVAT... has succeeded Team PayU")
+        let card = sms("All Stocked Up! INR 999.00 spent on your IDFC FIRST Bank Credit Card ending XX3754 at BLOOMS SERVICE on 29 DEC 2026 at 12:09 PM. Avbl Limit: INR 283263.", min: 0.1)
+        XCTAssertEqual(Same.payment(card, in: [gateway])?.id, gateway.id)
+    }
+
     func testShopSayingItReceivedYourPaymentIsSpending() {
         XCTAssertEqual(sms("We have received your payment of Rs 450 for order 8812.").kind, .expense)
     }
@@ -93,6 +99,7 @@ final class CountOnceTests: XCTestCase {
     func testCardBillIsNotSpending() {
         let text = "We have received your payment of Rs 9,301.00 on your Amex Card ending 1008. Thank you."
         XCTAssertEqual(MessageFilter.ignoreReason(text), MessageFilter.cardBill)
+        XCTAssertEqual(MessageFilter.ignoreReason("Dear Customer, a payment of INR 14,128.00 was received on your Amex Card 1008 on 27/12/2026. It may take 24-48 hours for your payment to be credited. Thank you."), MessageFilter.cardBill)
         XCTAssertNil(MessageFilter.ignoreReason("Payment of Rs 401.00 using your card is successful at Amazon."))
         let bill = sms(text, min: 900)
         let debit = sms("Your a/c XX2417 is debited for Rs. 9301.00 on 03-12-2026 12:10 and credited to a/c XXIPAY (UPI Ref no 670455554927).")
@@ -163,12 +170,15 @@ final class CountOnceTests: XCTestCase {
         back.kind = .expense
         let a = sms(out, min: 300), b = sms(into, min: 310)
         var typed = Entry(date: start, raw: "chai 40", amount: 40); typed.category = "Dining Out"
-        let all = [otp, buy, shop, bank, back, a, b, typed]
+        // An older version kept a full refund's text under its purchase, at ₹0: already right.
+        var zero = sms("AMEX: A transaction of INR 420.00 was made on your Card ending 1008 at UBER.\n\nRefund: AMEX: A transaction of INR 420.00 at UBER has been reversed on your Card ending 1008.", min: 250)
+        zero.kind = .expense; zero.amount = 0
+        let all = [otp, buy, shop, bank, back, zero, a, b, typed]
         let items = Cleanup.find(in: all.shuffled())
         XCTAssertEqual(items.map(\.id), [otp.id, bank.id, back.id, b.id])
         let clean = Cleanup.apply(items, to: all)
-        XCTAssertEqual(clean.map(\.id), [buy.id, shop.id, back.id, a.id, typed.id])
-        XCTAssertEqual(clean.map(\.kind), [.expense, .expense, .income, .transfer, .expense])
+        XCTAssertEqual(clean.map(\.id), [buy.id, shop.id, back.id, zero.id, a.id, typed.id])
+        XCTAssertEqual(clean.map(\.kind), [.expense, .expense, .income, .expense, .transfer, .expense])
         XCTAssertEqual(Cleanup.find(in: clean), []) // nothing left to suggest
         XCTAssertEqual(Cleanup.apply([], to: all), all)
     }
