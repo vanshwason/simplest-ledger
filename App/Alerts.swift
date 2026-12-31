@@ -34,6 +34,9 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
 
     /// Asks once; iOS remembers the answer, and Settings → Notifications turns it off.
     static func ask() {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-no-alerts") { return } // CI screenshots: no system prompt on top
+        #endif
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
     }
 

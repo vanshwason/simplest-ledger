@@ -79,20 +79,25 @@ jobs:
           xcrun simctl launch "$DEVICE" app.simple.ledger -no-keyboard -sms "Rs.640.00 debited from A/c XX4821 on 20-11-26 to VPA blinkit@ybl. UPI Ref 631233445566. -HDFC Bank" && sleep 6
           xcrun simctl io "$DEVICE" screenshot shots/11-sms-entry.png
           xcrun simctl terminate "$DEVICE" app.simple.ledger || true
-          xcrun simctl launch "$DEVICE" app.simple.ledger -no-keyboard \
+          xcrun simctl launch "$DEVICE" app.simple.ledger -no-keyboard -no-alerts \
             -sms "Payment of Rs 450.00 for your Swiggy order is successful." \
             -sms "Rs.450.00 debited from A/c XX4821 on 20-11-26 to VPA swiggy@ybl. UPI Ref 631299887766. -HDFC Bank" \
             -sms "ICICI Bank Acc XX317 debited Rs. 50,000.00 on 20-Nov-26 InfoBIL*NEFT*IN12." \
             -sms "Your a/c no. XX4821 is credited for Rs. 50000.00 on 20-11-2026 and debited from a/c no. XX9317 (UPI Ref no 670371546111)" && sleep 10
           xcrun simctl io "$DEVICE" screenshot shots/13-merged.png
           xcrun simctl terminate "$DEVICE" app.simple.ledger || true
-          xcrun simctl launch "$DEVICE" app.simple.ledger -no-keyboard -edit-merged && sleep 6
+          xcrun simctl launch "$DEVICE" app.simple.ledger -no-keyboard -no-alerts -edit-merged && sleep 6
           xcrun simctl io "$DEVICE" screenshot shots/14-edit-merged.png
           xcrun simctl terminate "$DEVICE" app.simple.ledger || true
-          xcrun simctl launch "$DEVICE" app.simple.ledger -no-keyboard -cleanup && sleep 6
+          xcrun simctl launch "$DEVICE" app.simple.ledger -no-keyboard -no-alerts -cleanup \
+            -old-sms "482913 is One-Time Password for INR 2195.00 transaction towards AMAZON using ICICI Bank Credit Card XX5004." \
+            -old-sms "Payment of Rs 380.00 for your Zomato order is successful." \
+            -old-sms "Rs.380.00 debited from A/c XX4821 on 20-11-26 to VPA zomato@ybl. UPI Ref 631299880011. -HDFC Bank" \
+            -old-sms "ICICI Bank Acc XX317 debited Rs. 17,000.00 on 20-Nov-26 InfoBIL*NEFT*IN12." \
+            -old-sms "Your a/c no. XX4821 is credited for Rs. 17000.00 on 20-11-2026 and debited from a/c no. XX9317 (UPI Ref no 670371546222)" && sleep 6
           xcrun simctl io "$DEVICE" screenshot shots/15-cleanup.png
           xcrun simctl terminate "$DEVICE" app.simple.ledger
-          xcrun simctl launch "$DEVICE" app.simple.ledger -no-keyboard -auto-split -add "split the outing with Rahul, Amit and Neha" && sleep 6
+          xcrun simctl launch "$DEVICE" app.simple.ledger -no-keyboard -auto-split -add "split the outing with Rahul, Amit and Neha" -no-alerts && sleep 6
           xcrun simctl io "$DEVICE" screenshot shots/12-after-split.png
           xcrun simctl terminate "$DEVICE" app.simple.ledger
           xcrun simctl launch "$DEVICE" app.simple.ledger -no-keyboard -add "all entries were test entries please delete" && sleep 6
@@ -111,7 +116,7 @@ jobs:
           xcrun simctl io "$DEVICE" screenshot shots/9-sms.png
           xcrun simctl terminate "$DEVICE" app.simple.ledger
           xcrun simctl ui "$DEVICE" appearance dark
-          xcrun simctl launch "$DEVICE" app.simple.ledger -no-keyboard && sleep 6
+          xcrun simctl launch "$DEVICE" app.simple.ledger -no-keyboard -no-alerts && sleep 6
           xcrun simctl io "$DEVICE" screenshot shots/3-dark.png
       - name: Small screen (iPhone SE)
         continue-on-error: true

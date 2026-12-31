@@ -35,7 +35,7 @@ public enum Shop {
                 guard let found = m.output[i].substring else { continue }
                 // "at MYNTRA on 22-11", "towards AMAZON using ICICI": the name ends there.
                 let all = found.split(separator: " ").drop { ["your", "the", "my"].contains($0) } // "for your Swiggy order"
-                let name = all.dropFirst().firstIndex { ["on", "via", "using", "from", "for", "avl"].contains($0) }.map { all[..<$0] } ?? all
+                let name = all.dropFirst().firstIndex { ["on", "via", "using", "from", "for", "avl", "order"].contains($0) }.map { all[..<$0] } ?? all
                 let phrase = name.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
                 // "TATA1MGHEALTHCARE", "ONE97COMMUNICATIONS": a name with digits in it, not a reference number.
                 let mixed = phrase.prefix { $0.isLetter }.count >= 3 && phrase.split(separator: " ")[0].contains(where: \.isNumber)
