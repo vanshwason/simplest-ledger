@@ -83,6 +83,26 @@ final class CountOnceTests: XCTestCase {
         XCTAssertEqual(s.spent, 0); XCTAssertEqual(s.moneyIn, 50_000); XCTAssertEqual(s.moneyOut, 0); XCTAssertEqual(s.moved, 50_000)
     }
 
+    /// StanChart masks the middle of the number ("535xxxx2317"), and both accounts can end in the same digits.
+    func testNEFTIntoAnAccountMaskedInTheMiddle() {
+        let credit = sms("Dear Customer, there is an NEFT credit of INR 50,000.00 in your account 535xxxx2317 on 01/12/2026.Available Balance:INR 79,451.17 -StanChart", min: 14)
+        let a = sms(out)
+        XCTAssertEqual(Account.named(in: credit.raw).own, "2317")
+        XCTAssertEqual(Transfer.match(credit, in: [a])?.id, a.id)
+        XCTAssertEqual(Transfer.match(a, in: [credit])?.id, credit.id)
+        XCTAssertEqual(Transfer.route(Transfer.merged(a, with: credit)), "••317 → ••2317")
+        XCTAssertEqual(Cleanup.find(in: [a, credit]).map(\.fix), [.transfer(with: a)])
+        XCTAssertNil(Account.named(in: "Info BIL*123456 and 2x500 offer").own)
+    }
+
+    /// An old wrong category on one NEFT debit doesn't carry over to the next: the text names no shop.
+    func testBankWordingIsNotAShop() {
+        var old = sms(out, min: -3000)
+        old.category = "Online Shopping"
+        XCTAssertNil(Shop.lastCategory(for: sms(out), in: [old]))
+        XCTAssertEqual(RuleParser.messageCategory(out, kind: .expense, guess: "Online Shopping").category, "Other")
+    }
+
     func testNotTransfers() {
         // The credit names somebody else's account.
         XCTAssertNil(Transfer.match(sms(into.replacingOccurrences(of: "8317", with: "9470"), min: 30), in: [sms(out)]))

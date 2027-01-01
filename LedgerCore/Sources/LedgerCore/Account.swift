@@ -2,9 +2,9 @@ import Foundation
 
 /// The accounts and reference numbers a bank text names.
 public enum Account {
-    /// "XX2416", "*4821", "...4821", "a/c no. XXXXXXX8598", "ending 1007", "Card XX5003". The x's must start a word,
-    /// so "BIL*123456" (a bill number) isn't an account.
-    static let maskRegex = try! Regex(#"(?:(?:^|[^a-z0-9*])[x*]+|\.{2,}|ending(?:\s+(?:in|with))?\s*|(?:a/c|acct?|card)\s*(?:no\.?\s*)?[x*]+|a/c\s*(?:no\.?\s*)?)(\d{3,})\b"#).ignoresCase()
+    /// "XX2416", "*4821", "...4821", "a/c no. XXXXXXX8598", "ending 1007", "Card XX5003", "535xxxx2416". The x's must start
+    /// a word or follow the account's first digits, so "BIL*123456" (a bill number) isn't an account.
+    static let maskRegex = try! Regex(#"(?:(?:^|[^a-z0-9*])(?:[x*]+|\d{2,6}[x*]{2,})|\.{2,}|ending(?:\s+(?:in|with))?\s*|(?:a/c|acct?|card)\s*(?:no\.?\s*)?[x*]+|a/c\s*(?:no\.?\s*)?)(\d{3,})\b"#).ignoresCase()
     static let refRegex = try! Regex(#"\b(?:ref(?:no|erence)?|rrn|utr)\b[^\d]{0,12}(\d{6,})"#).ignoresCase()
 
     /// `own` comes first in every bank text ("Your a/c XX2416 is debited … credited to a/c XX1614"); `other` is who it moved with.

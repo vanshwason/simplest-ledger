@@ -20,7 +20,7 @@ public enum Shop {
     /// In a bank text only the payee counts, so "Dear UPI user … Refno" never ties two different shops together.
     public static func words(_ text: String) -> Set<String> {
         let lower = text.lowercased()
-        let bank = lower.contains("a/c") || lower.contains("acct") || ["account", "card", "upi", "vpa", "refno"].contains { lower.contains($0) }
+        let bank = lower.contains("a/c") || lower.contains("acct") || lower.contains(" acc ") || ["account", "card", "upi", "vpa", "refno"].contains { lower.contains($0) }
         let source = bank ? lower.matches(of: payeeRegex).map { m in
             (1...4).compactMap { i in m.output[i].substring.map(String.init) }.joined(separator: " ")
         }.joined(separator: " ") : text
