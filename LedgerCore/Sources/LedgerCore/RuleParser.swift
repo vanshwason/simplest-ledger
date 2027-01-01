@@ -63,6 +63,9 @@ public enum RuleParser {
 
     static let endingRegex = try! Regex(#"ending\s+(?:in\s+|with\s+)?\d{3,6}\b"#).ignoresCase()
 
+    /// StanChart never says "credited": "there is an NEFT credit of INR 50,000.00 in your account".
+    static let creditOfRegex = try! Regex(#"\bcredit\s+of\s+(?:rs|inr|₹)"#).ignoresCase()
+
     static let refundWords = ["refund", "refunded", "refunds", "reversal", "reversed", "cashback"]
     /// "got 2000 back", "paid me back", "wapas diye": a loan coming home. A plain "back" ("flight back to Delhi") isn't one.
     static let repayRegex = try! Regex(#"\b(?:paid|pay|pays|got|get|gave|give|given|returned|return|sent|send|received|receive|de|diye|diya|di|mila|mile|liye|liya)\b(?:\s+\S+){0,3}?\s+back\b"#).ignoresCase()
@@ -105,7 +108,7 @@ public enum RuleParser {
         } else if has(["debited", "spent", "deducted", "withdrawn", "खर्च"]) || (bankText && has(["dr"])) {
             kind = .expense // bank SMS often says "debited from you … credited to them"
         } else if has(["received", "got", "salary", "income", "credited", "earned", "mila", "mile", "mili", "मिले", "मिला"])
-                    || (bankText && has(["cr"])) {
+                    || (bankText && (has(["cr"]) || lower.contains(creditOfRegex))) {
             kind = .income
         } else {
             kind = .expense
@@ -158,6 +161,7 @@ public enum RuleParser {
     /// The text says which way the money went, so there's nothing for the on-device model to guess.
     public static func saysDirection(_ text: String) -> Bool {
         !MessageFilter.words(text.lowercased()).isDisjoint(with: ["debited", "spent", "deducted", "withdrawn", "credited", "received"])
+            || text.contains(creditOfRegex)
     }
 
     /// A shop name's category: "BOOK MY SHOW" also counts as "bookmyshow".

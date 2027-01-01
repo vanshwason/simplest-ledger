@@ -87,6 +87,7 @@ final class CountOnceTests: XCTestCase {
     func testNEFTIntoAnAccountMaskedInTheMiddle() {
         let credit = sms("Dear Customer, there is an NEFT credit of INR 50,000.00 in your account 535xxxx2317 on 01/12/2026.Available Balance:INR 79,451.17 -StanChart", min: 14)
         let a = sms(out)
+        XCTAssertEqual(credit.kind, .income); XCTAssertTrue(RuleParser.saysDirection(credit.raw))
         XCTAssertEqual(Account.named(in: credit.raw).own, "2317")
         XCTAssertEqual(Transfer.match(credit, in: [a])?.id, a.id)
         XCTAssertEqual(Transfer.match(a, in: [credit])?.id, credit.id)
