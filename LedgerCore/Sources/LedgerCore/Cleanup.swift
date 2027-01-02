@@ -52,7 +52,7 @@ public enum Cleanup {
             }
         }
         // A move between your own accounts has no category to fix.
-        let moved = Set(items.compactMap { if case .transfer(let half) = $0.fix { half.id } else { nil } })
+        let moved = Set(items.compactMap { item -> UUID? in if case .transfer(let half) = item.fix { half.id } else { nil } })
         return items.filter { if case .category = $0.fix { !moved.contains($0.id) } else { true } }
     }
 
