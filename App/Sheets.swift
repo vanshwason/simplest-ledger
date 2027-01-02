@@ -5,17 +5,28 @@ import LedgerCore
 
 let paymentMethods = ["UPI", "Cash", "Credit Card", "Debit Card", "Card", "Bank Transfer"]
 
-/// Emoji tiles for every category; tap one to choose it.
+/// A tile for every category, in groups; tap one to choose it.
 struct CategoryGrid: View {
     @Binding var selection: String
     @ScaledMetric(relativeTo: .caption2) private var tile = 76 // fewer, wider tiles at large text sizes
     var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ForEach(RuleParser.groups, id: \.name) { group in
+                Text(group.name).font(.subheadline.weight(.semibold)).foregroundStyle(subtle).accessibilityAddTraits(.isHeader)
+                tiles(group.categories)
+            }
+        }
+        .padding(.vertical, 4)
+        .sensoryFeedback(.selection, trigger: selection)
+    }
+
+    private func tiles(_ names: [String]) -> some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: tile), spacing: 8)], spacing: 8) {
-            ForEach(RuleParser.categoryNames, id: \.self) { name in
+            ForEach(names, id: \.self) { name in
                 let on = selection == name
                 Button { withAnimation(motion()) { selection = name } } label: {
                     VStack(spacing: 4) {
-                        Text(RuleParser.emoji(for: name)).font(.title2).accessibilityHidden(true)
+                        Image(systemName: RuleParser.symbol(for: name)).font(.title3).frame(height: 26).accessibilityHidden(true)
                         Text(name).font(.caption2).lineLimit(3).multilineTextAlignment(.center)
                     }
                     .frame(maxWidth: .infinity, minHeight: 64)
@@ -28,8 +39,6 @@ struct CategoryGrid: View {
                 .accessibilityAddTraits(on ? .isSelected : [])
             }
         }
-        .padding(.vertical, 4)
-        .sensoryFeedback(.selection, trigger: selection)
     }
 }
 

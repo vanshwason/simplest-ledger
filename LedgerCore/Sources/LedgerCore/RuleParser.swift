@@ -3,37 +3,53 @@ import Foundation
 /// Offline keyword parser. Always runs; the on-device AI (in the app) refines its result.
 public enum RuleParser {
     /// First match wins, so delivery apps come before dish names ("pizza from zomato" is delivery).
-    public static let categories: [(name: String, emoji: String, words: [String])] = [
-        ("Food Delivery", "🛵", ["swiggy", "zomato", "eatsure", "delivery"]),
-        ("Groceries", "🛒", ["grocer", "vegetable", "sabzi", "milk", "doodh", "blinkit", "zepto", "bigbasket", "instamart",
+    public static let categories: [(name: String, symbol: String, words: [String])] = [
+        ("Food Delivery", "takeoutbag.and.cup.and.straw", ["swiggy", "zomato", "eatsure", "delivery"]),
+        ("Groceries", "cart", ["grocer", "vegetable", "sabzi", "milk", "doodh", "blinkit", "zepto", "bigbasket", "instamart",
                             "dmart", "fruit", "ration", "atta", "दूध", "सब्जी", "राशन", "फल", "आटा"]),
-        ("Dining Out", "🍽️", ["restaurant", "cafe", "dinner", "lunch", "breakfast", "dosa", "idli", "chai", "tea", "coffee",
+        ("Dining Out", "fork.knife", ["restaurant", "cafe", "dinner", "lunch", "breakfast", "dosa", "idli", "chai", "tea", "coffee",
                               "pizza", "burger", "biryani", "samosa", "snack", "juice", "food", "khana", "starbucks",
                               "mcdonald", "kfc", "dhaba", "momos", "maggi", "icecream", "sweets", "mithai", "खाना", "चाय", "नाश्ता"]),
-        ("Utilities", "💡", ["electricity", "bijli", "wifi", "internet", "broadband", "water", "gas", "cylinder", "recharge",
+        ("Tea & Snacks", "cup.and.saucer", []), // yours to pick: "chai" and "snacks" stay under Dining Out
+        ("Utilities", "bolt", ["electricity", "bijli", "wifi", "internet", "broadband", "water", "gas", "cylinder", "recharge",
                             "dth", "postpaid", "airtel", "jio", "cable", "बिजली", "पानी"]),
-        ("Rent", "🏠", ["rent", "kiraya", "maintenance", "किराया"]),
-        ("ATM Cash", "🏧", ["atm", "wdl", "withdrawal", "withdrawn"]),
-        ("Transport", "🚕", ["uber", "uberindia", "ola", "rapido", "auto", "cab", "taxi", "metro", "bus", "petrol", "diesel", "fuel",
+        ("Rent", "house", ["rent", "kiraya", "maintenance", "किराया"]),
+        ("ATM Cash", "banknote", ["atm", "wdl", "withdrawal", "withdrawn"]),
+        ("Transport", "car", ["uber", "uberindia", "ola", "rapido", "auto", "cab", "taxi", "metro", "bus", "petrol", "diesel", "fuel",
                             "parking", "toll", "fastag", "पेट्रोल", "ऑटो"]),
-        ("Online Shopping", "📦", ["amazon", "amzn", "flipkart", "myntra", "meesho", "ajio", "nykaa", "online"]),
-        ("Shopping", "🛍️", ["clothes", "shoes", "shirt", "jeans", "shopping", "mall"]),
-        ("Subscriptions", "📺", ["netflix", "spotify", "prime", "hotstar", "youtube", "icloud", "chatgpt", "subscription"]),
-        ("Entertainment", "🎬", ["movie", "game", "party", "concert", "outing", "pvr", "bookmyshow"]),
-        ("Health", "💊", ["medicine", "dawai", "doctor", "hospital", "pharmacy", "chemist", "apollo", "gym", "दवाई", "दवा"]),
-        ("Personal Care", "💇", ["salon", "haircut", "parlour", "spa", "grooming"]),
-        ("Travel", "✈️", ["flight", "hotel", "train", "irctc", "trip", "travel", "makemytrip"]),
-        ("Education", "📚", ["course", "book", "fees", "tuition", "school", "college"]),
-        ("EMI & Insurance", "🏦", ["emi", "insurance", "premium"]),
-        ("Salary", "💼", ["salary", "paycheck", "stipend"]),
-        ("Gift", "🎁", ["gift"]),
+        ("Online Shopping", "shippingbox", ["amazon", "amzn", "flipkart", "myntra", "meesho", "ajio", "nykaa", "online"]),
+        ("Shopping", "bag", ["clothes", "shoes", "shirt", "jeans", "shopping", "mall"]),
+        ("Subscriptions", "play.rectangle", ["netflix", "spotify", "prime", "hotstar", "youtube", "icloud", "chatgpt", "subscription"]),
+        ("Entertainment", "ticket", ["movie", "game", "party", "concert", "outing", "pvr", "bookmyshow"]),
+        ("Health", "cross.case", ["medicine", "dawai", "doctor", "hospital", "pharmacy", "chemist", "apollo", "gym", "दवाई", "दवा"]),
+        ("Personal Care", "comb", ["salon", "haircut", "parlour", "spa", "grooming"]),
+        ("Travel", "airplane", ["flight", "hotel", "train", "irctc", "trip", "travel", "makemytrip"]),
+        ("Education", "book", ["course", "book", "fees", "tuition", "school", "college"]),
+        ("EMI & Insurance", "building.columns", ["emi", "insurance", "premium"]),
+        ("Salary", "briefcase", ["salary", "paycheck", "stipend"]),
+        ("Friends & Family", "person.2", []),
+        ("House Help", "hands.sparkles", ["maid"]),
+        ("Gift", "gift", ["gift"]),
     ]
-    static let extraEmoji = ["Loan": "🤝", "Income": "💰", "Split": "👥", "Other": "🏷️",
-                             "Food": "🍽️", "Bills": "🧾"] // last two: entries saved before categories were split up
+    static let extraSymbols = ["Loan": "person.line.dotted.person", "Income": "arrow.down.circle", "Split": "person.3", "Other": "tag",
+                               "Food": "fork.knife", "Bills": "doc.text"] // last two: entries saved before categories were split up
     public static var categoryNames: [String] { categories.map(\.name) + ["Loan", "Income", "Split", "Other"] }
 
-    public static func emoji(for category: String) -> String {
-        categories.first { $0.name == category }?.emoji ?? extraEmoji[category] ?? "🏷️"
+    /// How the picker shows them. Every category is in exactly one group.
+    public static let groups: [(name: String, categories: [String])] = [
+        ("Food", ["Food Delivery", "Groceries", "Dining Out", "Tea & Snacks"]),
+        ("People", ["Friends & Family", "House Help", "Gift", "Split", "Loan"]),
+        ("Home", ["Rent", "Utilities"]),
+        ("Getting Around", ["Transport", "Travel"]),
+        ("Shopping", ["Online Shopping", "Shopping"]),
+        ("Fun", ["Entertainment", "Subscriptions"]),
+        ("Wellbeing", ["Health", "Personal Care", "Education"]),
+        ("Money", ["Salary", "Income", "EMI & Insurance", "ATM Cash", "Other"]),
+    ]
+
+    /// The category's SF Symbol.
+    public static func symbol(for category: String) -> String {
+        categories.first { $0.name == category }?.symbol ?? extraSymbols[category] ?? "tag"
     }
 
     /// Credit and Debit Card are decided in `parse` (they need "card" too: SMS say "has a debit" or "credited").

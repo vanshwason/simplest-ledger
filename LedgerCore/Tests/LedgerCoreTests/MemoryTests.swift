@@ -66,19 +66,41 @@ final class MemoryTests: XCTestCase {
     }
 
     func testCleanupOffersBetterCategories() {
-        let food = sms(upi("3952", ref: 10001), category: "Food Delivery")          // no shop named: Other
+        let food = sms(upi("3952", ref: 10001), category: "Food Delivery")          // no shop named: left for you, see Sorting
         let shop = sms(zepto("351.00"), day: 1, category: "Online Shopping")        // the rules know this shop
         let yours = sms(zepto("99.00"), day: -40, category: "Shopping", picked: true) // your pick is left alone...
         let right = sms("AMEX: A transaction of INR 75.00 was made on your Card ending 1008 at UBER on 16-12-2026.", day: 2)
-        XCTAssertEqual(Cleanup.find(in: [food, shop, right]).map(\.fix), [.category("Other"), .category("Groceries")])
+        XCTAssertEqual(Cleanup.find(in: [food, shop, right]).map(\.fix), [.category("Groceries")])
         let items = Cleanup.find(in: [food, shop, yours, right])
-        XCTAssertEqual(items.map(\.fix), [.category("Other"), .category("Shopping")]) // ...and beats the rules
-        XCTAssertEqual(Cleanup.apply(items, to: [food, shop, yours, right]).map(\.category), ["Other", "Shopping", "Shopping", "Transport"])
+        XCTAssertEqual(items.map(\.fix), [.category("Shopping")]) // ...and beats the rules
+        XCTAssertEqual(Cleanup.apply(items, to: [food, shop, yours, right]).map(\.category), ["Food Delivery", "Shopping", "Shopping", "Transport"])
         XCTAssertEqual(Cleanup.ownMoves(in: [food, shop]), [])
         // Half of a move between your own accounts isn't also offered a new category.
         let out = sms("ICICI Bank Acc XX317 debited Rs. 50,000.00 on 01-Dec-26 InfoBIL*NEFT*IN12.", category: "Online Shopping")
         let into = sms("Your a/c no. XXXXXXX2417 is credited for Rs. 50000.00 on 01-12-2026 12:24 and debited from a/c no. XXXXXXX8317 (UPI Ref no 670371546893)", day: 0.01)
         XCTAssertEqual(Cleanup.find(in: [out, into]).map(\.fix), [.transfer(with: out)])
+    }
+
+    func testSortingByAccount() {
+        let one = sms(upi("0062", ref: 10001), category: "Food Delivery"), two = sms(upi("0062", ref: 10002), day: 2)
+        let back = sms(upi("3952", ref: 10003), day: 1)
+        let sent = sms("Your a/c no. XX2417 is credited for Rs. 60.00 on 13-12-2026 14:38 and debited from a/c no. XX3952 (UPI Ref no 671111210009)", day: 0.8)
+        var mine = sms(upi("0073", ref: 10004)); mine.picked = true; mine.category = "House Help"
+        let all = [one, two, back, sent, mine, sms(zepto("75.00"))]
+        XCTAssertEqual(sent.kind, .income)
+        let groups = Sorting.groups(in: all)
+        XCTAssertEqual(groups.map(\.account), ["0062", "3952"]) // biggest first; a shop and one you picked aren't asked about
+        XCTAssertEqual(groups[0].entries.map(\.id), [two.id, one.id]); XCTAssertEqual(groups[0].total, 120)
+        XCTAssertTrue(groups[0].hint.hasPrefix("2 payments since"))
+        XCTAssertTrue(groups[1].hint.hasPrefix("They sent you"))
+        XCTAssertEqual(groups[1].suggestions.first, "Friends & Family") // has paid you too
+        XCTAssertEqual(groups[0].suggestions.first, "House Help") // what you picked for a similar amount
+        XCTAssertEqual(groups.map(\.suggestions.count), [4, 4])
+    }
+
+    func testEveryCategoryIsInOneGroup() {
+        let grouped = RuleParser.groups.flatMap(\.categories)
+        XCTAssertEqual(grouped.sorted(), RuleParser.categoryNames.sorted())
     }
 
     func testMetroTheShoeShop() {

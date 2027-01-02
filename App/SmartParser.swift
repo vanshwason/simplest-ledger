@@ -10,10 +10,10 @@ struct AIEntry {
            .anyOf(["expense", "income", "lent", "borrowed", "repaid_to_me", "repaid_by_me"]))
     var kind: String
     // Keep in sync with RuleParser.categoryNames.
-    @Guide(description: "Spending category. Dining Out = eating or drinking at a place; Food Delivery = Swiggy, Zomato or ordered in; Groceries = food to cook at home; Utilities = electricity, wifi, water, gas, phone recharge; Online Shopping = Amazon, Flipkart and similar. Other when the text doesn't say what it was for; never guess.",
+    @Guide(description: "Spending category. Dining Out = eating or drinking at a place; Food Delivery = Swiggy, Zomato or ordered in; Groceries = food to cook at home; Utilities = electricity, wifi, water, gas, phone recharge; Friends & Family = money given to someone close; House Help = maid, cook, driver; Online Shopping = Amazon, Flipkart and similar. Other when the text doesn't say what it was for; never guess.",
            .anyOf(["Food Delivery", "Groceries", "Dining Out", "Utilities", "Rent", "ATM Cash", "Transport", "Online Shopping",
                    "Shopping", "Subscriptions", "Entertainment", "Health", "Personal Care", "Travel", "Education",
-                   "EMI & Insurance", "Salary", "Gift", "Loan", "Income", "Other"]))
+                   "EMI & Insurance", "Salary", "Gift", "Loan", "Income", "Other", "Tea & Snacks", "Friends & Family", "House Help"]))
     var category: String
     @Guide(description: "How it was paid. Unknown unless the text says so.",
            .anyOf(["Credit Card", "Debit Card", "UPI", "Cash", "Bank Transfer", "Card", "Unknown"]))

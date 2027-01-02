@@ -78,6 +78,8 @@ struct ContentView: View {
     @State private var showHelp = false
     @State private var showSMS = false
     @State private var showCleanup = false
+    @State private var showSort = false
+    @State private var toSort: (count: Int, total: Decimal, currency: String?) = (0, 0, nil)
     @State private var showScanner = false
     @State private var showPhotos = false
     @State private var photoItem: PhotosPickerItem?
@@ -213,6 +215,7 @@ struct ContentView: View {
                 tripBanner
                 filterPicker
                 .listRowBackground(Color.clear)
+                if toSort.count > 0, filter == .all, search.isEmpty, !editMode.isEditing { sortRow.transition(.opacity) }
 
                 // Sent lines waiting to be understood; newest on top, each becomes its entry in place.
                 ForEach(([scanning].compactMap { $0 } + queue).reversed()) { line in
@@ -274,7 +277,7 @@ struct ContentView: View {
                 suggestion = Suggest.forInput(input, entries: store.entries, activeTrip: store.activeTrip)
             }
             .onChange(of: showStatement || editing != nil || showPicker || splitting != nil || editMode.isEditing
-                      || showSMS || showHelp || showCleanup) { _, open in
+                      || showSMS || showHelp || showCleanup || showSort) { _, open in
                 if open { inputFocused = false }
             }
             // A second split line opens its sheet once the first is done.
@@ -335,6 +338,13 @@ struct ContentView: View {
         NavigationStack {
             content
             .sheet(isPresented: $showSMS) { SMSSetupSheet() }
+            .sheet(isPresented: $showSort) { SortSheet() }
+            .task(id: store.version) { // off the main thread: it reads every bank text
+                let entries = store.entries
+                let groups = await Task.detached { Sorting.groups(in: entries) }.value
+                guard !Task.isCancelled else { return }
+                animate { toSort = (groups.reduce(0) { $0 + $1.entries.count }, groups.reduce(0) { $0 + $1.total }, groups.first?.currency) }
+            }
             .sheet(isPresented: $showCleanup) {
                 CleanupSheet { n in show("Cleaned up \(n) \(n == 1 ? "entry" : "entries")", undo: true) }
             }
@@ -386,9 +396,9 @@ struct ContentView: View {
             .onChange(of: store.openEntry, initial: true) { _, id in
                 guard let id, let e = store.entries.first(where: { $0.id == id }) else { return }
                 store.openEntry = nil
-                let busy = showStatement || splitting != nil || showSMS || showHelp || showCleanup || editing != nil || showIntro
+                let busy = showStatement || splitting != nil || showSMS || showHelp || showCleanup || showSort || editing != nil || showIntro
                 showStatement = false; splitting = nil; showSMS = false; showHelp = false; editing = nil; showIntro = false
-                showCleanup = false
+                showCleanup = false; showSort = false
                 if busy { Task { try? await Task.sleep(for: .milliseconds(500)); editing = e } } else { editing = e }
             }
             .task {
@@ -425,6 +435,7 @@ struct ContentView: View {
             store.add(e)
         }
         showCleanup = args.contains("-cleanup")
+        showSort = args.contains("-sort")
         if args.contains("-edit-merged") { editing = store.entries.first { $0.also != nil } }
         if let i = args.firstIndex(of: "-prefill"), i + 1 < args.count { input = args[i + 1] }
     }
@@ -441,9 +452,13 @@ struct ContentView: View {
             Label("Select", systemImage: "checkmark.circle")
         }
         Menu {
-            ForEach(RuleParser.categoryNames, id: \.self) { name in
-                // setCategory keeps a refund's "which purchase?" question.
-                Button("\(RuleParser.emoji(for: name)) \(name)") { animate { store.setCategory(e.id, to: name) } }
+            ForEach(RuleParser.groups, id: \.name) { group in
+                Section(group.name) {
+                    ForEach(group.categories, id: \.self) { name in
+                        // setCategory keeps a refund's "which purchase?" question.
+                        Button { animate { store.setCategory(e.id, to: name) } } label: { Label(name, systemImage: RuleParser.symbol(for: name)) }
+                    }
+                }
             }
         } label: { Label("Category", systemImage: "tag") }
         if e.kind == .expense {
@@ -459,6 +474,24 @@ struct ContentView: View {
         Button(role: .destructive) { delete([e.id]) } label: {
             Label("Delete", systemImage: "trash")
         }
+    }
+
+    /// Payments that name no shop, waiting for you to say what they were. Gone once they're sorted.
+    private var sortRow: some View {
+        Button { showSort = true } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "questionmark.folder").font(.title3).foregroundStyle(accent).accessibilityHidden(true)
+                Text("Sort \(toSort.count) \(toSort.count == 1 ? "payment" : "payments")").font(.headline)
+                Spacer()
+                Text(money(toSort.total, code: toSort.currency)).font(.subheadline.monospacedDigit()).foregroundStyle(subtle)
+                    .contentTransition(.numericText())
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(subtle).accessibilityHidden(true)
+            }
+            .frame(minHeight: 32)
+            .accessibilityElement(children: .combine)
+        }
+        .tint(.primary)
+        .selectionDisabled()
     }
 
     /// Segmented when it fits; a menu at the largest text sizes, where three segments would cut off.
@@ -806,7 +839,7 @@ struct EntryRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-        Text(entry.kind == .transfer ? "🔁" : RuleParser.emoji(for: entry.category)) // category icon; the category name is in the text below
+        Image(systemName: entry.kind == .transfer ? "arrow.left.arrow.right" : RuleParser.symbol(for: entry.category)) // the category's name is in the text below
             .font(.title3)
             .frame(width: icon, height: icon)
             .background(.fill.tertiary, in: .rect(cornerRadius: 10))

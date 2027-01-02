@@ -115,6 +115,12 @@ jobs:
             -old-sms "ICICI Bank Acc XX317 debited Rs. 17,000.00 on 20-Nov-26 InfoBIL*NEFT*IN12." \
             -old-sms "Your a/c no. XX4821 is credited for Rs. 17000.00 on 20-11-2026 and debited from a/c no. XX9317 (UPI Ref no 670371546222)" && sleep 6
           xcrun simctl io "$DEVICE" screenshot shots/15-cleanup.png
+          xcrun simctl terminate "$DEVICE" app.simple.ledger || true
+          xcrun simctl launch "$DEVICE" app.simple.ledger -no-keyboard -no-alerts -sort \
+            -old-sms "Your a/c XX4821 is debited for Rs. 2000.00 on 20-11-2026 16:17 and credited to a/c XX5544 (UPI Ref no 671111210003)." \
+            -old-sms "Your a/c XX4821 is debited for Rs. 60.00 on 20-11-2026 09:58 and credited to a/c XX0062 (UPI Ref no 671111210004)." \
+            -old-sms "Your a/c XX4821 is debited for Rs. 90.00 on 20-11-2026 10:58 and credited to a/c XX0062 (UPI Ref no 671111210005)." && sleep 6
+          xcrun simctl io "$DEVICE" screenshot shots/16-sort.png
           xcrun simctl terminate "$DEVICE" app.simple.ledger
           xcrun simctl launch "$DEVICE" app.simple.ledger -no-keyboard -auto-split -add "split the outing with Rahul, Amit and Neha" -no-alerts && sleep 6
           xcrun simctl io "$DEVICE" screenshot shots/12-after-split.png

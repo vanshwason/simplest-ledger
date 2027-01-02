@@ -179,9 +179,9 @@ final class LedgerCoreTests: XCTestCase {
         XCTAssertEqual(parse("blinkit 640").category, "Groceries")
         XCTAssertEqual(parse("electricity bill 1800").category, "Utilities")
         XCTAssertEqual(parse("netflix 649").category, "Subscriptions")
-        XCTAssertEqual(RuleParser.emoji(for: "Utilities"), "💡")
-        XCTAssertEqual(RuleParser.emoji(for: "Bills"), "🧾") // old saved entries keep an icon
-        XCTAssertEqual(RuleParser.emoji(for: "Whatever"), "🏷️")
+        XCTAssertEqual(RuleParser.symbol(for: "Utilities"), "bolt")
+        XCTAssertEqual(RuleParser.symbol(for: "Bills"), "doc.text") // old saved entries keep an icon
+        XCTAssertEqual(RuleParser.symbol(for: "Whatever"), "tag")
     }
 
     /// Your real case: wifi ₹1,500 already saved, then "he paid 700" means your share is ₹800.

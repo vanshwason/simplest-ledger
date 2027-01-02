@@ -296,6 +296,27 @@ final class Store {
         update(e)
     }
 
+    /// One pick for every payment to an account. Returns them as they were, for Undo.
+    func sort(_ ids: [UUID], as category: String) -> [Entry] {
+        let chosen = Set(ids)
+        var before: [Entry] = []
+        for i in entries.indices where chosen.contains(entries[i].id) {
+            before.append(entries[i])
+            entries[i].category = category; entries[i].picked = true
+            entries[i].question = entries[i].missingInfo(checkCategory: false)
+        }
+        collect("sorted", ["account": before.first.flatMap(Memory.account) ?? "", "payments": "\(before.count)", "from": before.first?.category ?? "", "to": category])
+        Alerts.clear(ids)
+        save()
+        return before
+    }
+
+    func putBack(_ old: [Entry]) {
+        for e in old { if let i = entries.firstIndex(where: { $0.id == e.id }) { entries[i] = e } }
+        collect("sort undone", ["payments": "\(old.count)"])
+        save()
+    }
+
     /// Your most used spending categories lately, for the notification buttons.
     func topCategories(_ n: Int) -> [String] {
         let since = Date().addingTimeInterval(-90 * 86_400)

@@ -48,7 +48,8 @@ public enum Cleanup {
                 kept.append(e)
                 guard e.kind == .expense, e.picked != true, e.question.isEmpty else { continue }
                 let better = memory.category(for: e) ?? RuleParser.messageCategory(e.raw, kind: .expense, guess: e.category).category
-                if better != e.category { items.append(Item(entry: e, fix: .category(better))) }
+                // Never "→ Other": that says nothing. Payments that name no shop are sorted by you, see Sorting.
+                if better != e.category, better != "Other" { items.append(Item(entry: e, fix: .category(better))) }
             }
         }
         // A move between your own accounts has no category to fix.
