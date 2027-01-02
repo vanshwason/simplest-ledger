@@ -25,10 +25,10 @@ jobs:
         run: brew install xcodegen && xcodegen generate
       - name: Build unsigned app
         run: |
-          # A v0.9 tag makes the app version 0.9 (1.0 is kept for the App Store), so SideStore sees the update.
+          # Tag v0.9.64 makes version 0.9.64, build 64, so SideStore sees the update. 1.0 is kept for the App Store.
           VERSION_ARGS=""
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            VERSION_ARGS="MARKETING_VERSION=${GITHUB_REF_NAME#v} CURRENT_PROJECT_VERSION=$GITHUB_RUN_NUMBER"
+            VERSION_ARGS="MARKETING_VERSION=${GITHUB_REF_NAME#v} CURRENT_PROJECT_VERSION=${GITHUB_REF_NAME##*.}"
           fi
           xcodebuild -project Ledger.xcodeproj -scheme Ledger -configuration Release \
             -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
@@ -230,7 +230,7 @@ jobs:
                   "iconURL": f"{raw}/icon.png", "tintColor": "#00A884",
                   "screenshots": [f"{raw}/screenshots/{n}.png" for n in ("list", "typing", "sms-entry", "statement")],
                   "versions": [{
-                      "version": tag.lstrip("v"), "buildVersion": os.environ["GITHUB_RUN_NUMBER"],
+                      "version": tag.lstrip("v"), "buildVersion": tag.split(".")[-1],
                       "date": datetime.date.today().isoformat(), "minOSVersion": "26.0",
                       "downloadURL": f"https://github.com/{repo}/releases/download/{tag}/SimplestLedger.ipa",
                       "size": os.path.getsize("SimplestLedger.ipa"),
