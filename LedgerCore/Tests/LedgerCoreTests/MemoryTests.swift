@@ -75,6 +75,19 @@ final class MemoryTests: XCTestCase {
         XCTAssertEqual(items.map(\.fix), [.category("Other"), .category("Shopping")]) // ...and beats the rules
         XCTAssertEqual(Cleanup.apply(items, to: [food, shop, yours, right]).map(\.category), ["Other", "Shopping", "Shopping", "Transport"])
         XCTAssertEqual(Cleanup.ownMoves(in: [food, shop]), [])
+        // Half of a move between your own accounts isn't also offered a new category.
+        let out = sms("ICICI Bank Acc XX317 debited Rs. 50,000.00 on 01-Dec-26 InfoBIL*NEFT*IN12.", category: "Online Shopping")
+        let into = sms("Your a/c no. XXXXXXX2417 is credited for Rs. 50000.00 on 01-12-2026 12:24 and debited from a/c no. XXXXXXX8317 (UPI Ref no 670371546893)", day: 0.01)
+        XCTAssertEqual(Cleanup.find(in: [out, into]).map(\.fix), [.transfer(with: out)])
+    }
+
+    func testMetroTheShoeShop() {
+        func category(_ shop: String) -> String {
+            sms("INR 999.00 spent using ICICI Bank Card XX5004 on 09-Dec-26 on \(shop). Avl Limit: INR 7,00,000.00.").category
+        }
+        XCTAssertEqual(category("METRO BRANDS LI"), "Shopping")
+        XCTAssertEqual(category("METRO SHOES"), "Shopping")
+        XCTAssertEqual(category("DELHI METRO RAIL"), "Transport")
     }
 
     func testLogHidesCodesAndPrivateMessages() {

@@ -421,7 +421,7 @@ struct ContentView: View {
         // Entries as an older version would have saved them, for the clean-up screen.
         for i in args.indices where args[i] == "-old-sms" && i + 1 < args.count {
             var e = RuleParser.parse(args[i + 1]); e.source = "sms"
-            if let c = args.firstIndex(of: "-old-category"), c + 1 < args.count { e.category = args[c + 1] }
+            if let c = args.firstIndex(of: "-old-category"), c + 1 < args.count { e.category = args[c + 1]; e.question = "" }
             store.add(e)
         }
         showCleanup = args.contains("-cleanup")

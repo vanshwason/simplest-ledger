@@ -166,9 +166,13 @@ public enum RuleParser {
 
     /// A shop name's category: "BOOK MY SHOW" also counts as "bookmyshow".
     static func category(ofName name: String) -> String? {
+        if name.lowercased().contains(shoeShopRegex) { return "Shopping" }
         let words = name.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
         return category(of: [words.joined()]) ?? category(of: words)
     }
+
+    /// Metro the shoe shop, not the train.
+    static let shoeShopRegex = try! Regex(#"\bmetro\s*(?:brand|shoe)"#)
 
     /// Where a bank text turns into the bank's own advice: "To convert this txn to EMI", "Enjoy Zero Forex Markup".
     static let adviceRegex = try! Regex(#"\b(?:to\s+convert|to\s+dispute|if\s+not|know\s+more|enjoy)\b.*"#).ignoresCase().dotMatchesNewlines()

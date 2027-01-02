@@ -51,7 +51,9 @@ public enum Cleanup {
                 if better != e.category { items.append(Item(entry: e, fix: .category(better))) }
             }
         }
-        return items
+        // A move between your own accounts has no category to fix.
+        let moved = Set(items.compactMap { if case .transfer(let half) = $0.fix { half.id } else { nil } })
+        return items.filter { if case .category = $0.fix { !moved.contains($0.id) } else { true } }
     }
 
     /// An OTP with no other text about its payment may be the only record of it, so deleting it is left to you.
