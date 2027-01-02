@@ -21,7 +21,8 @@ import LedgerCore
 
 #if COLLECTOR
 @MainActor private enum Collector {
-    static let file = URL.applicationSupportDirectory.appending(path: "collector.jsonl")
+    // Over 15 letters on purpose: Swift hides shorter text inside the code, and CI looks for this name in the built app.
+    static let file = URL.applicationSupportDirectory.appending(path: "collector-test-build-log.jsonl")
 
     static func write(_ event: String, _ fields: [String: String]) {
         var line = fields.filter { !$0.value.isEmpty }

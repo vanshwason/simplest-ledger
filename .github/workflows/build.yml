@@ -37,7 +37,7 @@ jobs:
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO $VERSION_ARGS build
       - name: Check that only the test build has the log
         run: |
-          FOUND=no; grep -qr "collector.jsonl" build/Build/Products/Release-iphoneos/Ledger.app && FOUND=yes
+          FOUND=no; grep -qr "collector-test-build-log.jsonl" build/Build/Products/Release-iphoneos/Ledger.app && FOUND=yes
           echo "log in this build: $FOUND ($GITHUB_EVENT_NAME)"
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then [[ $FOUND == yes ]]; else [[ $FOUND == no ]]; fi
       - name: Package IPA
