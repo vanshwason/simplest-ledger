@@ -7,7 +7,7 @@ public enum Account {
     static let maskRegex = try! Regex(#"(?:(?:^|[^a-z0-9*])(?:[x*]+|\d{2,6}[x*]{2,})|\.{2,}|ending(?:\s+(?:in|with))?\s*|(?:a/c|acct?|card)\s*(?:no\.?\s*)?[x*]+|a/c\s*(?:no\.?\s*)?)(\d{3,})\b"#).ignoresCase()
     static let refRegex = try! Regex(#"\b(?:ref(?:no|erence)?|rrn|utr)\b[^\d]{0,12}(\d{6,})"#).ignoresCase()
 
-    /// `own` comes first in every bank text ("Your a/c XX2416 is debited … credited to a/c XX1614"); `other` is who it moved with.
+    /// `own` comes first in every bank text ("Your a/c XX2416 is debited … credited to a/c XX1725"); `other` is who it moved with.
     public static func named(in text: String) -> (own: String?, other: String?) {
         var seen: [String] = []
         for m in text.matches(of: maskRegex) {

@@ -215,7 +215,7 @@ struct ContentView: View {
                 tripBanner
                 filterPicker
                 .listRowBackground(Color.clear)
-                if toSort.count > 0, filter == .all, search.isEmpty, !editMode.isEditing { sortRow.transition(.opacity) }
+                if toSort.count > 0, filter == .all, search.isEmpty, !editMode.isEditing { Section { sortRow }.transition(.opacity) }
 
                 // Sent lines waiting to be understood; newest on top, each becomes its entry in place.
                 ForEach(([scanning].compactMap { $0 } + queue).reversed()) { line in
@@ -819,7 +819,7 @@ struct EntryRow: View {
     @ScaledMetric(relativeTo: .title3) private var icon = 40
     @Environment(\.dynamicTypeSize) private var typeSize
 
-    /// For SMS: who it was with ("To Blinkit", "To a/c ••1614", "••416 → ••2416"), not the bank's opening words.
+    /// For SMS: who it was with ("To Blinkit", "To a/c ••1725", "••416 → ••2416"), not the bank's opening words.
     private var text: String {
         guard entry.source == "sms" else { return entry.displayText }
         if let route = Transfer.route(entry) { return "Moved \(route)" }

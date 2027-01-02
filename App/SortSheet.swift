@@ -23,7 +23,7 @@ struct SortSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                if start > 0 { Section { progress }.listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4)) }
+                if start > 0 { Section { progress }.listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 16, trailing: 16)) }
                 if !groups.isEmpty {
                     Section { ForEach(groups) { row($0) } } footer: { Text("Your pick covers every payment to that account, and the next one is filed by itself. Anything you skip stays as it is.") }
                 } else if loaded {
@@ -43,6 +43,9 @@ struct SortSheet: View {
             guard !loaded else { return }
             groups = Sorting.groups(in: store.entries)
             start = left; loaded = true
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("-sort-open") { open = groups.first?.id } // CI screenshot
+            #endif
         }
     }
 

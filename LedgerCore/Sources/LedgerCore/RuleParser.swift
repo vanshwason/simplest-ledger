@@ -31,7 +31,7 @@ public enum RuleParser {
         ("House Help", "hands.sparkles", ["maid"]),
         ("Gift", "gift", ["gift"]),
     ]
-    static let extraSymbols = ["Loan": "person.line.dotted.person", "Income": "arrow.down.circle", "Split": "person.3", "Other": "tag",
+    static let extraSymbols = ["Loan": "person.crop.circle", "Income": "arrow.down.circle", "Split": "divide.circle", "Other": "tag",
                                "Food": "fork.knife", "Bills": "doc.text"] // last two: entries saved before categories were split up
     public static var categoryNames: [String] { categories.map(\.name) + ["Loan", "Income", "Split", "Other"] }
 

@@ -1,6 +1,6 @@
 import Foundation
 
-/// Payments whose bank text names no shop ("credited to a/c XX1614"), put together by account so one pick sorts them all.
+/// Payments whose bank text names no shop ("credited to a/c XX1725"), put together by account so one pick sorts them all.
 public enum Sorting {
     public struct Group: Identifiable, Equatable, Sendable {
         public let account: String?, entries: [Entry]
