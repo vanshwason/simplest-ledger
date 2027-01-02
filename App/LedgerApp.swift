@@ -51,6 +51,17 @@ struct Toast: Equatable {
     var undo = false
 }
 
+/// A swipe to the right. UIKit's own, so scrolling, taps and closing a row's open Delete button still work.
+struct SwipeRight: UIGestureRecognizerRepresentable {
+    let action: () -> Void
+    func makeUIGestureRecognizer(context: Context) -> UISwipeGestureRecognizer {
+        let swipe = UISwipeGestureRecognizer()
+        swipe.direction = .right
+        return swipe
+    }
+    func handleUIGestureRecognizerAction(_ recognizer: UISwipeGestureRecognizer, context: Context) { action() }
+}
+
 struct ContentView: View {
     @Environment(Store.self) private var store
     @State private var input = ""
@@ -238,6 +249,7 @@ struct ContentView: View {
             .sensoryFeedback(.impact(weight: .medium), trigger: deleted)
             .sensoryFeedback(.selection, trigger: selection)
             .scrollDismissesKeyboard(.interactively)
+            .gesture(SwipeRight { if !editMode.isEditing { showStatement = true } })
             // Search sits under the title so the bottom edge belongs to the input bar.
             .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .automatic))
             .searchSuggestions {
@@ -388,6 +400,8 @@ struct ContentView: View {
                 #if DEBUG
                 await runTestHooks()
                 #endif
+                let moves = store.joinPastMoves()
+                if moves > 0 { show("Joined \(moves) \(moves == 1 ? "move" : "moves") between your own accounts", undo: true) }
             }
         }
     }

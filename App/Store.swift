@@ -202,6 +202,16 @@ final class Store {
         save()
     }
 
+    /// Moves between your own accounts that an older version logged as two entries become one. Runs once, so one you
+    /// separate by hand stays separate. Returns how many it joined; Undo puts them back.
+    func joinPastMoves() -> Int {
+        guard !entries.isEmpty, !UserDefaults.standard.bool(forKey: "joinedPastMoves") else { return 0 }
+        let items = Cleanup.ownMoves(in: entries)
+        if !items.isEmpty { cleanUp(items) }
+        UserDefaults.standard.set(true, forKey: "joinedPastMoves")
+        return items.filter { if case .transfer = $0.fix { true } else { false } }.count
+    }
+
     /// A refund never changes a purchase by itself: it waits in Needs input with its likely purchase suggested,
     /// and you tap Apply. Returns false when it's a repeat of a refund already taken off (merchant notice, then the bank's).
     func prepareRefund(_ entry: inout Entry) -> Bool {

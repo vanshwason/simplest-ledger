@@ -202,5 +202,28 @@ final class CountOnceTests: XCTestCase {
         XCTAssertEqual(clean.map(\.kind), [.expense, .expense, .income, .expense, .transfer, .expense])
         XCTAssertEqual(Cleanup.find(in: clean), []) // nothing left to suggest
         XCTAssertEqual(Cleanup.apply([], to: all), all)
+        // What the app does by itself on opening: only the own-account move, the rest waits for you.
+        XCTAssertEqual(Cleanup.ownMoves(in: all).map(\.id), [b.id])
+    }
+
+    /// An OTP is only safe to delete when the payment itself is here too.
+    func testOTPThatIsTheOnlyRecord() {
+        let otp = sms("768211 is One-Time Password for INR 2213.00 transaction towards AMAZON using ICICI Bank Credit Card XX5004.")
+        let resent = sms("768212 is One-Time Password for INR 2213.00 transaction towards AMAZON using ICICI Bank Credit Card XX5004.", min: 1)
+        let buy = sms("INR 2,213.00 spent using ICICI Bank Card XX5004 on 01-Dec-26 on AMAZON PAY IN E.", min: 2)
+        let item = Cleanup.Item(entry: otp, fix: .remove(reason: "an OTP"))
+        XCTAssertEqual(Cleanup.find(in: [otp]), [item])
+        XCTAssertTrue(Cleanup.onlyRecord(item, in: [otp, resent]))
+        XCTAssertFalse(Cleanup.onlyRecord(item, in: [otp, resent, buy]))
+    }
+
+    /// A debit told twice, then its credit: all three become one Transfer, and nothing stays behind as spent.
+    func testOwnMovesTakeASecondTellingAlong() {
+        let a = sms(out), again = sms("Payment of Rs 50000.00 to your beneficiary is successful.", min: 2), b = sms(into, min: 10)
+        let chai = sms("Rs 40.00 debited from A/c XX317 to VPA chaiwala@ybl", min: 5)
+        let all = [a, again, chai, b]
+        let clean = Cleanup.apply(Cleanup.ownMoves(in: all), to: all)
+        XCTAssertEqual(clean.map(\.id), [a.id, chai.id])
+        XCTAssertEqual(clean.map(\.kind), [.transfer, .expense])
     }
 }

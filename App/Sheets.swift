@@ -427,7 +427,7 @@ struct CleanupSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                group("Not a payment", "These are deleted.") { if case .remove = $0 { true } else { false } }
+                group("Not a payment", "The ticked ones are deleted.") { if case .remove = $0 { true } else { false } }
                 group("Same payment twice", "The two become one entry, counted once.") { if case .same = $0 { true } else { false } }
                 group("Own transfers", "The two become one Transfer, not counted as spent or received.") { if case .transfer = $0 { true } else { false } }
                 group("Money that came back", "Counted as spent until now. Each asks which purchase it was for.") { $0 == .refund }
@@ -453,7 +453,10 @@ struct CleanupSheet: View {
                 }
             }
         }
-        .onAppear { items = Cleanup.find(in: store.entries) }
+        .onAppear {
+            items = Cleanup.find(in: store.entries)
+            skipped = Set(items.filter { Cleanup.onlyRecord($0, in: store.entries) }.map(\.id))
+        }
     }
 
     @ViewBuilder private func group(_ title: String, _ note: String, _ fits: (Cleanup.Fix) -> Bool) -> some View {
@@ -476,7 +479,7 @@ struct CleanupSheet: View {
                         Text(item.entry.amount.map { money($0, code: item.entry.currency) } ?? "?").font(.headline.monospacedDigit())
                     }
                     Text(tagged(item.entry.raw)).font(.caption).foregroundStyle(subtle).lineLimit(3)
-                    if let reason = why(item.fix) { Text(reason).font(.caption.weight(.medium)).lineLimit(3) }
+                    if let reason = why(item) { Text(reason).font(.caption.weight(.medium)).lineLimit(3) }
                 }
             }
             .contentShape(.rect)
@@ -486,9 +489,12 @@ struct CleanupSheet: View {
         .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
     }
 
-    private func why(_ fix: Cleanup.Fix) -> String? {
-        switch fix {
-        case .remove(let reason): "Looks like \(reason)"
+    private func why(_ item: Cleanup.Item) -> String? {
+        if Cleanup.onlyRecord(item, in: store.entries) {
+            return "Only an OTP, with no other message about this payment. Tick it to delete."
+        }
+        return switch item.fix {
+        case .remove(let reason): "Will be deleted: looks like \(reason)"
         case .same(let e): "Same as: \(e.raw)"
         case .transfer(let e): "Other half: \(e.raw)"
         case .refund: nil

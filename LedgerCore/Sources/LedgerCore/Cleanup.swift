@@ -36,6 +36,28 @@ public enum Cleanup {
         return items
     }
 
+    /// An OTP with no other text about its payment may be the only record of it, so deleting it is left to you.
+    public static func onlyRecord(_ item: Item, in entries: [Entry]) -> Bool {
+        item.fix == .remove(reason: "an OTP") && !entries.contains {
+            $0.id != item.id && sameMoney($0, item.entry) && gap($0, item.entry) <= Transfer.sureWindow
+                && MessageFilter.ignoreReason($0.raw) == nil
+        }
+    }
+
+    /// Only the moves between your own accounts, with any second telling of either half, so that isn't left behind as spent.
+    public static func ownMoves(in entries: [Entry]) -> [Item] {
+        let items = find(in: entries)
+        var halves = Set<UUID>()
+        for item in items { if case .transfer(let half) = item.fix { halves.formUnion([item.id, half.id]) } }
+        return items.filter { item in
+            switch item.fix {
+            case .transfer: true
+            case .same(let first): halves.contains(first.id)
+            case .remove, .refund: false
+            }
+        }
+    }
+
     /// The ledger with the chosen fixes made. Entries are looked up again, so an edit made meanwhile isn't lost.
     public static func apply(_ items: [Item], to entries: [Entry]) -> [Entry] {
         var list = entries

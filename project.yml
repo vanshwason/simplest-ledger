@@ -7,10 +7,24 @@ packages:
   LedgerCore:
     path: LedgerCore
 targets:
+  # Swipes and taps on the home screen, which the package tests can't reach.
+  LedgerUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies:
+      - target: Ledger
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: app.simple.ledger.uitests
+        SWIFT_VERSION: "5.0"
   Ledger:
     type: application
     platform: iOS
     sources: [App]
+    scheme:
+      testTargets: [LedgerUITests]
     dependencies:
       - package: LedgerCore
     info:

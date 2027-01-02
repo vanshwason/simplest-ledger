@@ -177,9 +177,29 @@ jobs:
           name: simulator-screenshots-se
           path: shots
 
+  # Real swipes and taps on the home screen.
+  gestures:
+    runs-on: macos-26
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Swipe and tap in the simulator
+        run: |
+          brew install xcodegen && xcodegen generate
+          DEVICE=$(xcrun simctl list devices available | grep -m1 -E "iPhone [0-9]+ Pro \(" | grep -oE '[0-9A-F-]{36}')
+          xcodebuild -project Ledger.xcodeproj -scheme Ledger -configuration Debug -destination "id=$DEVICE" \
+            -derivedDataPath uibuild -resultBundlePath gestures.xcresult test
+      - uses: actions/upload-artifact@v5
+        if: failure()
+        with:
+          name: gestures-result
+          path: gestures.xcresult
+
   # Runs only after the tests and simulator run pass, so a broken build never reaches SideStore users.
   release:
-    needs: [build, simulator, small-screen]
+    needs: [build, simulator, small-screen, gestures]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
