@@ -8,7 +8,7 @@ public enum CSV {
     }
 
     static let header = ["id", "date", "amount", "kind", "category", "method", "person", "note", "question", "raw",
-                         "split_total", "split_of", "trip", "source", "refunded", "currency", "refunds", "also"]
+                         "split_total", "split_of", "trip", "source", "refunded", "currency", "refunds", "also", "picked"]
 
     /// Starts with a byte-order mark so Excel reads ₹ and Hindi as UTF-8 (Numbers and Sheets ignore it).
     public static func encode(_ entries: [Entry]) -> String {
@@ -22,7 +22,7 @@ public enum CSV {
             let also = e.also.flatMap { try? json.encode($0) }.flatMap { String(data: $0, encoding: .utf8) } ?? ""
             let fields = [e.id.uuidString, iso.string(from: e.date), e.amount.map { "\($0)" } ?? "", e.kind.rawValue] + text
                 + [e.splitTotal.map { "\($0)" } ?? "", e.splitOf?.uuidString ?? "", defuse(e.trip ?? ""), defuse(e.source ?? ""),
-                   e.refunded.map { "\($0)" } ?? "", e.currency ?? "", refunds, also]
+                   e.refunded.map { "\($0)" } ?? "", e.currency ?? "", refunds, also, e.picked == true ? "1" : ""]
             out += fields.map(quote).joined(separator: ",") + "\n"
         }
         return out
@@ -61,6 +61,7 @@ public enum CSV {
             json.dateDecodingStrategy = .iso8601
             entry.refunds = value("refunds").data(using: .utf8).flatMap { try? json.decode([Entry.RefundNote].self, from: $0) }
             entry.also = value("also").data(using: .utf8).flatMap { try? json.decode([Entry].self, from: $0) }
+            entry.picked = value("picked") == "1" ? true : nil
             entry.splitOf = UUID(uuidString: value("split_of"))
             entry.trip = value("trip").isEmpty ? nil : value("trip")
             entry.source = value("source").isEmpty ? nil : value("source")

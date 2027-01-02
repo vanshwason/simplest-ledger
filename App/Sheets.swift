@@ -299,11 +299,15 @@ struct EditView: View {
                 }
                 if entry.source == "sms" { messageSection }
                 if entry.kind != .transfer { Section("Category") { CategoryGrid(selection: $entry.category) } }
-                if entry.kind.needsPerson || !entry.person.isEmpty {
-                    Section("Who") {
+                if entry.kind.needsPerson || !entry.person.isEmpty || (entry.kind != .transfer && Memory.account(entry) != nil) {
+                    Section {
                         if !store.people.isEmpty { Chips(options: store.people, selection: $entry.person) }
                         TextField("Someone new", text: $newPerson).textInputAutocapitalization(.words)
                             .focused($focus, equals: .person)
+                    } header: { Text("Who") } footer: {
+                        if !entry.kind.needsPerson, let account = Memory.account(entry) {
+                            Text("The next payment with a/c ••\(account) gets the same name, and the category you pick.")
+                        }
                     }
                 }
                 Section("Paid with") { Chips(options: paymentMethods, selection: $entry.method) }
@@ -430,6 +434,7 @@ struct CleanupSheet: View {
                 group("Not a payment", "The ticked ones are deleted.") { if case .remove = $0 { true } else { false } }
                 group("Same payment twice", "The two become one entry, counted once.") { if case .same = $0 { true } else { false } }
                 group("Own transfers", "The two become one Transfer, not counted as spent or received.") { if case .transfer = $0 { true } else { false } }
+                group("Wrong category", "The ticked ones change. Untick one that is right: later messages then follow it.") { if case .category = $0 { true } else { false } }
                 group("Money that came back", "Counted as spent until now. Each asks which purchase it was for.") { $0 == .refund }
             }
             .overlay {
@@ -446,7 +451,7 @@ struct CleanupSheet: View {
                     if !items.isEmpty {
                         Button("Apply \(chosen.count)") {
                             let count = chosen.count
-                            withAnimation(motion()) { store.cleanUp(chosen) }
+                            withAnimation(motion()) { store.cleanUp(chosen, unticked: items.filter { skipped.contains($0.id) }) }
                             dismiss(); done(count)
                         }.bold().tint(accent).disabled(chosen.isEmpty)
                     }
@@ -498,6 +503,7 @@ struct CleanupSheet: View {
         case .same(let e): "Same as: \(e.raw)"
         case .transfer(let e): "Other half: \(e.raw)"
         case .refund: nil
+        case .category(let name): "\(item.entry.category) → \(name)"
         }
     }
 }

@@ -67,6 +67,13 @@ public enum MessageFilter {
             && w.isDisjoint(with: ["debited", "spent", "refund", "refunded", "reversed", "reversal", "order", "from", "via", "using"])
     }
 
+    /// A message as the test build's log keeps it: codes hidden, and a private message not kept at all.
+    public static func forLog(_ text: String) -> String {
+        let t = text.lowercased()
+        guard looksLikeTransaction(text) || t.contains(otpWords) || t.contains(otp) || t.contains(maskRegex) else { return "(private message, not kept)" }
+        return t.contains(otpWords) || t.contains(otp) ? text.replacing(try! Regex(#"\d{4,}"#), with: "••••") : text
+    }
+
     /// Why the message should be skipped, or nil if it's a real transaction.
     public static func ignoreReason(_ text: String, sender: String? = nil) -> String? {
         if isPromo(sender: sender) { return "a promotional message" }

@@ -35,7 +35,8 @@ enum SmartParser {
         var entry = RuleParser.parse(text)
         if sms { entry.source = "sms" }
         var guess: String?
-        if SystemLanguageModel.default.isAvailable, let ai = try? await ask(text) {
+        if SystemLanguageModel.default.isAvailable, let ai = try? await ask(text, like: Memory(Store.shared.entries).examples(for: text)) {
+            collect("ai", ["text": MessageFilter.forLog(text), "kind": ai.kind, "category": ai.category, "method": ai.method])
             // An amount in another currency stays empty for you to fill in; the model would copy it as is.
             if entry.amount == nil, ai.amount > 0, !text.lowercased().contains(RuleParser.foreignRegex) {
                 entry.amount = Decimal(string: String(ai.amount))
@@ -64,16 +65,18 @@ enum SmartParser {
     /// What an SMS would become, without saving it: the same reading, shop memory and refund check as a real one.
     static func preview(_ text: String, store: Store) async -> Entry {
         var entry = await parse(text, sms: true)
-        if let category = Shop.lastCategory(for: entry, in: store.entries) { entry.category = category; entry.question = entry.missingInfo() }
+        store.recall(&entry)
         if Refund.isRefund(entry) { _ = store.prepareRefund(&entry) }
         return entry
     }
 
-    private static func ask(_ text: String) async throws -> AIEntry {
+    /// `examples`: your own earlier picks for similar entries, from this phone.
+    private static func ask(_ text: String, like examples: [(text: String, category: String)]) async throws -> AIEntry {
+        let picks = examples.map { "\"\($0.text)\" is \($0.category)." }.joined(separator: "\n")
         let session = LanguageModelSession(instructions: """
             You read one line from a personal money ledger kept in \(Currency.current.code). The line may be in \
             English, Hindi, Hinglish or another language. Extract the single transaction it describes. Always write the note and names in English.
-            """)
+            """ + (picks.isEmpty ? "" : "\nThe writer chose these categories before. Use the same category for the same kind of thing:\n" + picks))
         return try await session.respond(to: text, generating: AIEntry.self).content
     }
 }

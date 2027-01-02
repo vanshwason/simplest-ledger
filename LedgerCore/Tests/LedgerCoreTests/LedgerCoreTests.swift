@@ -112,7 +112,9 @@ final class LedgerCoreTests: XCTestCase {
 
     func testRecurringAndShopMemory() {
         func sms(_ text: String, daysAgo: Double, _ amount: Decimal, category: String = "Other") -> Entry {
-            Entry(date: now.addingTimeInterval(-daysAgo * 86_400), raw: text, amount: amount, category: category)
+            var e = Entry(date: now.addingTimeInterval(-daysAgo * 86_400), raw: text, amount: amount, category: category)
+            e.picked = true
+            return e
         }
         let netflix = [90.0, 60, 30].map { sms("Rs 649 debited from A/c XX1234 to NETFLIX on autopay", daysAgo: $0, 649, category: "Entertainment") }
         let swiggy = [40.0, 33, 2].map { sms("Sent Rs.250 from Kotak Bank AC X1234 to swiggy@ybl. UPI Ref 51234567", daysAgo: $0, 250, category: "Food Delivery") }

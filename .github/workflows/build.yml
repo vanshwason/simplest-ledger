@@ -27,12 +27,19 @@ jobs:
         run: |
           # Tag v0.9.64 makes version 0.9.64, build 64, so SideStore sees the update. 1.0 is kept for the App Store.
           VERSION_ARGS=""
+          # A build started by hand is the developer's own test build: it keeps a log of how messages were read.
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then VERSION_ARGS="SWIFT_ACTIVE_COMPILATION_CONDITIONS=COLLECTOR"; fi
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             VERSION_ARGS="MARKETING_VERSION=${GITHUB_REF_NAME#v} CURRENT_PROJECT_VERSION=${GITHUB_REF_NAME##*.}"
           fi
           xcodebuild -project Ledger.xcodeproj -scheme Ledger -configuration Release \
             -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO $VERSION_ARGS build
+      - name: Check that only the test build has the log
+        run: |
+          FOUND=no; grep -qr "collector.jsonl" build/Build/Products/Release-iphoneos/Ledger.app && FOUND=yes
+          echo "log in this build: $FOUND ($GITHUB_EVENT_NAME)"
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then [[ $FOUND == yes ]]; else [[ $FOUND == no ]]; fi
       - name: Package IPA
         # Sideloadly signs it with your free Apple ID on install.
         run: |
@@ -101,7 +108,7 @@ jobs:
           xcrun simctl launch "$DEVICE" app.simple.ledger -no-keyboard -no-alerts -edit-merged && sleep 6
           xcrun simctl io "$DEVICE" screenshot shots/14-edit-merged.png
           xcrun simctl terminate "$DEVICE" app.simple.ledger || true
-          xcrun simctl launch "$DEVICE" app.simple.ledger -no-keyboard -no-alerts -cleanup \
+          xcrun simctl launch "$DEVICE" app.simple.ledger -no-keyboard -no-alerts -cleanup -old-category "Food Delivery" \
             -old-sms "482913 is One-Time Password for INR 2195.00 transaction towards AMAZON using ICICI Bank Credit Card XX5004." \
             -old-sms "Payment of Rs 380.00 for your Zomato order is successful." \
             -old-sms "Rs.380.00 debited from A/c XX4821 on 20-11-26 to VPA zomato@ybl. UPI Ref 631299880011. -HDFC Bank" \

@@ -400,6 +400,7 @@ struct ContentView: View {
                 #if DEBUG
                 await runTestHooks()
                 #endif
+                startCollecting()
                 let moves = store.joinPastMoves()
                 if moves > 0 { show("Joined \(moves) \(moves == 1 ? "move" : "moves") between your own accounts", undo: true) }
             }
@@ -419,7 +420,9 @@ struct ContentView: View {
         for i in args.indices where args[i] == "-sms" && i + 1 < args.count { _ = await store.addFromMessage(args[i + 1]) }
         // Entries as an older version would have saved them, for the clean-up screen.
         for i in args.indices where args[i] == "-old-sms" && i + 1 < args.count {
-            var e = RuleParser.parse(args[i + 1]); e.source = "sms"; store.add(e)
+            var e = RuleParser.parse(args[i + 1]); e.source = "sms"
+            if let c = args.firstIndex(of: "-old-category"), c + 1 < args.count { e.category = args[c + 1] }
+            store.add(e)
         }
         showCleanup = args.contains("-cleanup")
         if args.contains("-edit-merged") { editing = store.entries.first { $0.also != nil } }

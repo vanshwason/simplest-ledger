@@ -99,7 +99,7 @@ final class CountOnceTests: XCTestCase {
     /// An old wrong category on one NEFT debit doesn't carry over to the next: the text names no shop.
     func testBankWordingIsNotAShop() {
         var old = sms(out, min: -3000)
-        old.category = "Online Shopping"
+        old.category = "Online Shopping"; old.picked = true
         XCTAssertNil(Shop.lastCategory(for: sms(out), in: [old]))
         XCTAssertEqual(RuleParser.messageCategory(out, kind: .expense, guess: "Online Shopping").category, "Other")
     }

@@ -15,7 +15,7 @@ final class AppFunctionalQATests: XCTestCase {
 
     func testShopMemoryIgnoresSBIBoilerplate() {
         var blinkit = bought("Dear UPI user A/C X4821 debited by 640.0 on date 20Nov26 trf to BLINKIT Refno 631233445566. If not u? call 1800111109. -SBI", daysAgo: 1)
-        blinkit.category = "Groceries"
+        blinkit.category = "Groceries"; blinkit.picked = true
         let uber = parse("Dear UPI user A/C X4821 debited by 250.0 on date 20Nov26 trf to UBER INDIA Refno 631299887766. If not u? call 1800111109. -SBI")
         XCTAssertEqual(uber.amount, Decimal(string: "250.0"))
         XCTAssertEqual(uber.category, "Transport")
@@ -28,7 +28,7 @@ final class AppFunctionalQATests: XCTestCase {
 
     func testShopMemoryIgnoresICICIBoilerplate() {
         var blinkit = bought("ICICI Bank Acct XX821 debited for Rs 640.00 on 20-Nov-26; BLINKIT credited. UPI:631233445566. Call 18002662 for dispute. SMS BLOCK 821 to 9215676766.", daysAgo: 1)
-        blinkit.category = "Groceries"
+        blinkit.category = "Groceries"; blinkit.picked = true
         let uber = parse("ICICI Bank Acct XX821 debited for Rs 250.00 on 20-Nov-26; UBER INDIA credited. UPI:631299887766. Call 18002662 for dispute. SMS BLOCK 821 to 9215676766.")
         XCTAssertEqual(uber.amount, 250)
         XCTAssertEqual(uber.kind, .expense)

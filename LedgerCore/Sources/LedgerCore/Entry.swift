@@ -59,6 +59,8 @@ public struct Entry: Codable, Identifiable, Equatable, Sendable {
     public var currency: String?
     /// Other SMS about the same payment, or the other half of a transfer, kept whole so a merge can be undone.
     public var also: [Entry]?
+    /// You chose this category yourself. Only these teach the app about later messages; its own guesses never do.
+    public var picked: Bool?
 
     public struct RefundNote: Codable, Equatable, Sendable {
         public var date: Date, amount: Decimal, text: String
@@ -87,7 +89,7 @@ public struct Entry: Codable, Identifiable, Equatable, Sendable {
         var e = self
         if e.amount == nil { e.amount = info.amount }
         if info.kind.needsPerson { e.kind = info.kind }
-        if info.category != "Other" && !info.category.isEmpty { e.category = info.category }
+        if info.category != "Other" && !info.category.isEmpty { e.category = info.category; e.picked = true }
         if e.method.isEmpty { e.method = info.method }
         if !info.person.isEmpty { e.person = info.person }
         // "Rahul" alone answers "Who was this with?".

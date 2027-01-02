@@ -7,6 +7,18 @@ public enum Cleanup {
         case refund             // a reversal that was counted as spent
         case same(as: Entry)    // a second telling of this payment
         case transfer(with: Entry)
+        case category(String)   // guessed by an older version; today's rules or your own picks say this one
+
+        /// For the test build's log.
+        public var name: String {
+            switch self {
+            case .remove(let reason): "remove: \(reason)"
+            case .refund: "refund"
+            case .same: "same payment"
+            case .transfer: "own transfer"
+            case .category(let name): "category: \(name)"
+            }
+        }
     }
     public struct Item: Identifiable, Equatable, Sendable {
         public let entry: Entry, fix: Fix
@@ -15,6 +27,7 @@ public enum Cleanup {
 
     public static func find(in entries: [Entry]) -> [Item] {
         var items: [Item] = [], kept: [Entry] = []
+        let memory = Memory(entries)
         for e in entries.filter({ $0.source == "sms" }).sorted(by: { $0.date < $1.date }) {
             let untouched = e.also == nil && e.refunded == nil && e.splitTotal == nil && e.kind != .transfer
             if untouched, let reason = MessageFilter.ignoreReason(e.raw) {
@@ -31,7 +44,12 @@ public enum Cleanup {
             } else if untouched, let half = Transfer.match(e, in: recent) {
                 items.append(Item(entry: e, fix: .transfer(with: half)))
                 replace(Transfer.merged(half, with: e), in: &kept)
-            } else { kept.append(e) }
+            } else {
+                kept.append(e)
+                guard e.kind == .expense, e.picked != true, e.question.isEmpty else { continue }
+                let better = memory.category(for: e) ?? RuleParser.messageCategory(e.raw, kind: .expense, guess: e.category).category
+                if better != e.category { items.append(Item(entry: e, fix: .category(better))) }
+            }
         }
         return items
     }
@@ -53,7 +71,7 @@ public enum Cleanup {
             switch item.fix {
             case .transfer: true
             case .same(let first): halves.contains(first.id)
-            case .remove, .refund: false
+            case .remove, .refund, .category: false
             }
         }
     }
@@ -71,6 +89,7 @@ public enum Cleanup {
             switch item.fix {
             case .remove: list.remove(at: i)
             case .refund: list[i].kind = .income
+            case .category(let name): list[i].category = name
             case .same(let first): join(first, i, Same.merged)
             case .transfer(let half): join(half, i, Transfer.merged)
             }

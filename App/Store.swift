@@ -98,6 +98,24 @@ final class Store {
     /// From the Shortcuts automation (a bank SMS, a shared WhatsApp message). The same text again within 10 minutes is
     /// skipped, since automations can fire more than once for one message; a genuine second one later is kept.
     func addFromMessage(_ text: String, sender: String? = nil) async -> Entry? {
+        let entry = await read(text, sender: sender)
+        collect("message", ["text": MessageFilter.forLog(text), "sender": MessageFilter.isBankSender(sender) ? sender ?? "" : "(a person)",
+                            "result": entry == nil ? "not added: \(lastSkip ?? "")" : "added", "kind": entry?.kind.rawValue ?? "",
+                            "category": entry?.category ?? "", "person": entry?.person ?? "", "question": entry?.question ?? ""])
+        return entry
+    }
+
+    /// Uses what you taught the app: the category you picked for this shop or account before, and the name you gave it.
+    func recall(_ entry: inout Entry) {
+        let memory = Memory(entries)
+        if let category = memory.category(for: entry) {
+            entry.category = category
+            entry.question = entry.missingInfo()
+        }
+        if entry.person.isEmpty, !entry.kind.needsPerson, let person = memory.person(for: entry) { entry.person = person }
+    }
+
+    private func read(_ text: String, sender: String?) async -> Entry? {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
         lastMessageAt = Date() // the automation works, whatever the message turns out to be
         lastSkip = nil
@@ -124,11 +142,7 @@ final class Store {
         var entry = await SmartParser.parse(clean, sms: true)
         entry.trip = activeTrip
         if entry.currency == nil { entry.currency = currency }
-        // A shop you've categorized before keeps that category.
-        if let category = Shop.lastCategory(for: entry, in: entries) {
-            entry.category = category
-            entry.question = entry.missingInfo()
-        }
+        recall(&entry)
         if Refund.isRefund(entry), !prepareRefund(&entry) { lastSkip = "a refund that was already taken off its purchase"; return nil }
         // Only a bank's or shop's sender ID may join an entry already here: a stranger's text never hides a payment.
         if trusted {
@@ -178,21 +192,30 @@ final class Store {
     /// "These are two payments" or "Not a transfer": puts back everything a merge joined.
     func separate(_ id: UUID) {
         guard let i = entries.firstIndex(where: { $0.id == id }) else { return }
+        collect("separated", ["text": entries[i].texts.map(MessageFilter.forLog).joined(separator: "\n")])
         entries.replaceSubrange(i...i, with: entries[i].separated())
         save()
     }
 
     /// Makes the clean-up fixes you kept. Undo puts every touched entry back.
-    func cleanUp(_ items: [Cleanup.Item]) {
-        var touched = Set(items.map(\.id))
+    /// A category you unticked was right: that counts as your pick, so it isn't asked again and later messages follow it.
+    func cleanUp(_ items: [Cleanup.Item], unticked: [Cleanup.Item] = []) {
+        let right = unticked.filter { if case .category = $0.fix { true } else { false } }
+        var touched = Set((items + right).map(\.id))
+        for (ticked, list) in [(true, items), (false, unticked)] {
+            for item in list {
+                collect("cleanup", ["text": MessageFilter.forLog(item.entry.raw), "ticked": "\(ticked)", "fix": item.fix.name, "was": item.entry.category])
+            }
+        }
         for item in items {
             switch item.fix {
             case .same(let e), .transfer(let e): touched.insert(e.id)
-            case .remove, .refund: break
+            case .remove, .refund, .category: break
             }
         }
         lastDeleted = entries.filter { touched.contains($0.id) }
         entries = Cleanup.apply(items, to: entries)
+        for item in right { if let i = entries.firstIndex(where: { $0.id == item.id }) { entries[i].picked = true } }
         for item in items where item.fix == .refund {
             guard var e = entries.first(where: { $0.id == item.id }) else { continue }
             entries.removeAll { $0.id == e.id }
@@ -257,14 +280,18 @@ final class Store {
         let info = await SmartParser.parse(reply)
         // Re-read after the wait: a tap or an SMS may have changed the entry meanwhile.
         guard let current = entries.first(where: { $0.id == id }) else { return nil }
-        update(current.answered(reply, info: info))
+        let answered = current.answered(reply, info: info)
+        collect("answered", ["text": MessageFilter.forLog(current.raw), "reply": reply, "from": current.category, "to": answered.category])
+        update(answered)
         return nil
     }
 
     /// A category picked from a notification button or the long-press menu. A refund keeps asking which purchase.
     func setCategory(_ id: UUID, to category: String) {
         guard var e = entries.first(where: { $0.id == id }) else { return }
+        collect("picked", ["text": MessageFilter.forLog(e.raw), "from": e.category, "to": category])
         e.category = category
+        e.picked = true
         if e.question != Refund.question { e.question = e.missingInfo(checkCategory: false) }
         update(e)
     }
@@ -310,12 +337,14 @@ final class Store {
         guard var e = entries.first(where: { $0.id == edit.id }) else { return }
         if edit.amount != original.amount { e.amount = edit.amount }
         if edit.kind != original.kind { e.kind = edit.kind }
-        if edit.category != original.category { e.category = edit.category }
+        if edit.category != original.category { e.category = edit.category; e.picked = true }
         if edit.method != original.method { e.method = edit.method }
         if edit.person != original.person { e.person = edit.person }
         if edit.note != original.note { e.note = edit.note }
         if edit.date != original.date { e.date = edit.date }
         e.question = edit.question
+        collect("edited", ["text": MessageFilter.forLog(e.raw), "from": "\(original.kind.rawValue) · \(original.category) · \(original.method) · \(original.person)",
+                           "to": "\(e.kind.rawValue) · \(e.category) · \(e.method) · \(e.person)", "amount": edit.amount == original.amount ? "same" : "changed"])
         update(e)
     }
 
@@ -326,12 +355,14 @@ final class Store {
     func delete(ids: [UUID]) {
         let gone = Set(ids)
         lastDeleted = entries.filter { gone.contains($0.id) || $0.splitOf.map(gone.contains) == true }
+        for e in lastDeleted { collect("deleted", ["text": MessageFilter.forLog(e.raw), "category": e.category]) }
         entries.removeAll { gone.contains($0.id) || $0.splitOf.map(gone.contains) == true }
         Alerts.clear(lastDeleted.map(\.id))
         save()
     }
 
     func undoDelete() {
+        collect("undo", ["entries": "\(lastDeleted.count)"])
         let back = Set(lastDeleted.map(\.id)) // a clean-up also changes entries it keeps: those go back as they were
         entries.removeAll { back.contains($0.id) }
         entries += lastDeleted; lastDeleted = []; save()

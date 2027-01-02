@@ -351,7 +351,7 @@ final class LedgerCoreQATests: XCTestCase {
 
     func testFooterWordsAreNotAShop() { // QA finding core-14
         var blinkit = parse("Rs.640.00 debited from A/c XX4821 on 12-11-26 to VPA blinkit@ybl. UPI Ref 631233445566. Never share OTP/PIN with anyone. -HDFC Bank")
-        blinkit.category = "Groceries"
+        blinkit.category = "Groceries"; blinkit.picked = true
         let ramesh = parse("Rs.250.00 debited from A/c XX4821 on 13-11-26 to VPA ramesh.k@okicici. UPI Ref 631299887766. Never share OTP/PIN with anyone. -HDFC Bank")
         XCTAssertNil(Shop.lastCategory(for: ramesh, in: [blinkit]))
     }

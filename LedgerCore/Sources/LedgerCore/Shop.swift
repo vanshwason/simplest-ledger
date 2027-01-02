@@ -45,20 +45,56 @@ public enum Shop {
         return nil
     }
 
-    /// Words seen on entries of 3 or more categories are part of the bank's wording, not a shop.
-    static func generic(in entries: [Entry]) -> Set<String> {
+    /// The category you last picked for this kind of entry from the same shop or account, if any.
+    public static func lastCategory(for entry: Entry, in entries: [Entry]) -> String? { Memory(entries).category(for: entry) }
+}
+
+/// What you taught the app, read from this phone's ledger and used only here: the categories you picked and the names
+/// you gave accounts. The app's own guesses never count, so a wrong one can't spread to the next message.
+public struct Memory {
+    private struct Lesson { let words: Set<String>, account: String?, entry: Entry }
+    private let lessons: [Lesson], generic: Set<String>
+
+    public init(_ entries: [Entry]) {
+        lessons = entries.filter { $0.picked == true || (!$0.person.isEmpty && !$0.kind.needsPerson) }
+            .sorted { $0.date > $1.date }
+            .map { Lesson(words: Shop.words($0.raw), account: Self.account($0), entry: $0) }
+        // Words in 3 or more of the categories you picked are part of the bank's wording, not a shop.
         var cats: [String: Set<String>] = [:]
-        for e in entries { for w in words(e.raw) { cats[w, default: []].insert(e.category) } }
-        return Set(cats.filter { $0.value.count >= 3 }.keys)
+        for l in lessons where l.entry.picked == true { for w in l.words { cats[w, default: []].insert(l.entry.category) } }
+        generic = Set(cats.filter { $0.value.count >= 3 }.keys)
     }
 
-    /// The category you last gave this kind of entry from the same shop, if any.
-    public static func lastCategory(for entry: Entry, in entries: [Entry]) -> String? {
-        let mine = words(entry.raw).subtracting(generic(in: entries))
-        guard !mine.isEmpty else { return nil }
-        return entries.filter { $0.id != entry.id && $0.kind == entry.kind && !$0.category.isEmpty && $0.category != "Other"
-                                && !mine.isDisjoint(with: words($0.raw)) }
-            .max { $0.date < $1.date }?.category
+    /// "a/c ••0062": who a UPI text that names no shop was with.
+    public static func account(_ e: Entry) -> String? {
+        e.source == "sms" && Shop.payee(e.raw) == nil ? Account.named(in: e.raw).other : nil
+    }
+
+    public func category(for e: Entry) -> String? {
+        let mine = Shop.words(e.raw).subtracting(generic), account = Self.account(e)
+        return lessons.first { l in
+            l.entry.picked == true && l.entry.id != e.id && l.entry.kind == e.kind && !["", "Other"].contains(l.entry.category)
+                && (!mine.isDisjoint(with: l.words) || (account != nil && l.account == account))
+        }?.entry.category
+    }
+
+    /// The name you gave this account on an earlier payment.
+    public func person(for e: Entry) -> String? {
+        guard let account = Self.account(e) else { return nil }
+        return lessons.first { $0.account == account && $0.entry.id != e.id && $0.entry.kind == e.kind && !$0.entry.person.isEmpty }?.entry.person
+    }
+
+    /// Your picks that share a word with this text, closest first, for the on-device model to follow. One per shop.
+    public func examples(for text: String, limit: Int = 4) -> [(text: String, category: String)] {
+        let mine = Shop.words(text).subtracting(generic)
+        var seen = Set<String>(), found: [(text: String, category: String, shared: Int)] = []
+        for l in lessons where l.entry.picked == true {
+            let shared = l.words.intersection(mine).count
+            let shown = l.entry.source == "sms" ? Shop.payee(l.entry.raw) ?? "" : String(l.entry.raw.prefix(80))
+            if shared > 0, !shown.isEmpty, seen.insert(shown.lowercased()).inserted { found.append((shown, l.entry.category, shared)) }
+        }
+        return found.enumerated().sorted { ($1.element.shared, $0.offset) < ($0.element.shared, $1.offset) }
+            .prefix(limit).map { (text: $0.element.text, category: $0.element.category) }
     }
 }
 
