@@ -96,13 +96,12 @@ struct SortSheet: View {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 8)], spacing: 8) {
                         ForEach(group.suggestions, id: \.self) { category in
                             Button { file(group, as: category) } label: {
-                                Label(category, systemImage: RuleParser.symbol(for: category)).frame(maxWidth: .infinity, minHeight: 32)
+                                Label(category, systemImage: RuleParser.symbol(for: category)).choice()
                             }
-                            .buttonStyle(.bordered).tint(.primary)
                         }
-                        Button { choosing = group } label: { Text("All Categories…").frame(maxWidth: .infinity, minHeight: 32) }
-                            .buttonStyle(.bordered).tint(.secondary)
+                        Button { choosing = group } label: { Text("All Categories…").choice() }
                     }
+                    .buttonStyle(.bordered).tint(.secondary)
                     .font(.subheadline.weight(.medium))
                     .transition(.opacity)
                 }
@@ -125,6 +124,13 @@ struct SortSheet: View {
         guard let done = filed[group.id] else { return }
         store.putBack(done.before)
         withAnimation(motion()) { filed[group.id] = nil }
+    }
+}
+
+private extension View {
+    /// A choice in the grid: same size, one line, full-strength text (the grey tint alone looks switched off).
+    func choice() -> some View {
+        lineLimit(1).minimumScaleFactor(0.75).foregroundStyle(Color.primary).frame(maxWidth: .infinity, minHeight: 32)
     }
 }
 
